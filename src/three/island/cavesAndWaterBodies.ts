@@ -51,6 +51,7 @@ import {
   MountainCave,
   normalizeCaveGrotto,
   sampleLevelHeight,
+  sampleMountainCaveLocalSurface,
   sampleTerrainHeight,
   sampleTerrainWeathering,
 } from '../../utils/terrain';
@@ -76,29 +77,87 @@ export function buildMountainCaveInterior(
   const rockGeo = createFacetedRockGeometry(1.0, 1.0, 1.0, 1.0, 13);
   const boulderGeo = createFacetedRockGeometry(1.0, 1.05, 0.92, 0.98, 29);
 
-  // 1. Recessed rock sub-floor beneath all 5 interconnected chambers (offset -0.10m below terrain floorY to prevent Z-fighting with terrain dirt/stone)
-  for (let rIdx = 0; rIdx < MOUNTAIN_CAVE_ROOMS.length; rIdx++) {
-    const r = MOUNTAIN_CAVE_ROOMS[rIdx];
-    const w = r.xMax - r.xMin + 1.2;
-    const d = r.zMax - r.zMin + 1.2;
-    const cx = (r.xMin + r.xMax) * 0.5;
-    const cz = (r.zMin + r.zMax) * 0.5;
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(w, 0.28, d), darkInteriorMat);
-    slab.position.set(cx, -0.24 - rIdx * 0.008, cz);
+  // 1. Stepped & Multi-Level Rock Floors across all 8 interconnected upper & subterranean chambers
+  const addFloorSlab = (xMin: number, xMax: number, zMin: number, zMax: number, topLocalY: number, thickness = 0.32) => {
+    const w = xMax - xMin + 0.8;
+    const d = zMax - zMin + 0.8;
+    const cx = (xMin + xMax) * 0.5;
+    const cz = (zMin + zMax) * 0.5;
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(w, thickness, d), darkInteriorMat);
+    slab.position.set(cx, topLocalY - thickness * 0.5, cz);
     slab.receiveShadow = true;
     slab.userData.isGround = true;
     g.add(slab);
+  };
+
+  // Entry Corridor + Central Torchlit Hub (top at local y = -0.02 -> world 1.53m)
+  addFloorSlab(-2.95, 2.95, -9.4, 2.2, -0.02);
+  addFloorSlab(-6.5, 6.5, -19.8, -6.6, -0.02);
+
+  // West Crystal Terrace: 4 carved stone steps rising from lx = -6.4 (y=0) to lx = -9.0 (y=+0.80) + upper crystal platform
+  addFloorSlab(-6.5, -4.2, -18.4, -9.8, -0.02);
+  const westSteps = 4;
+  for (let si = 0; si < westSteps; si++) {
+    const t = (si + 1) / westSteps;
+    const xEnd = -6.4 - si * ((9.0 - 6.4) / westSteps);
+    const xStart = -6.4 - (si + 1) * ((9.0 - 6.4) / westSteps);
+    const stepTop = t * 0.8 - 0.02;
+    addFloorSlab(xStart - 0.15, xEnd + 0.15, -18.4, -9.8, stepTop, 0.28 + t * 0.65);
+  }
+  addFloorSlab(-12.5, -8.8, -18.4, -9.8, 0.78, 0.95);
+
+  // East Spring Vault: 3 carved stone steps descending from lx = 6.4 (y=0) to lx = 8.8 (y=-0.40) + spring basin floor
+  addFloorSlab(4.2, 6.5, -18.8, -10.2, -0.02);
+  const eastSteps = 3;
+  for (let si = 0; si < eastSteps; si++) {
+    const t = (si + 1) / eastSteps;
+    const xStart = 6.4 + si * ((8.8 - 6.4) / eastSteps);
+    const xEnd = 6.4 + (si + 1) * ((8.8 - 6.4) / eastSteps);
+    const stepTop = -t * 0.4 - 0.02;
+    addFloorSlab(xStart - 0.15, xEnd + 0.15, -18.8, -10.2, stepTop, 0.32);
+  }
+  addFloorSlab(8.6, 12.3, -18.8, -10.2, -0.42, 0.36);
+
+  // Grand Subterranean Descent Stairwell: 12 stone steps descending from lz = -19.8 (y=0) down to lz = -24.6 (y=-2.50)
+  const subLocalFloorY = MountainCave.subFloorY - MountainCave.floorY; // -2.50
+  const stairSteps = 12;
+  const stairSpanZ = 24.6 - 19.8;
+  for (let si = 0; si < stairSteps; si++) {
+    const t = (si + 0.5) / stairSteps;
+    const z1 = -19.8 - si * (stairSpanZ / stairSteps);
+    const z0 = -19.8 - (si + 1) * (stairSpanZ / stairSteps);
+    const stepTop = t * subLocalFloorY - 0.02;
+    addFloorSlab(-3.7, 3.7, z0 - 0.08, z1 + 0.08, stepTop, 0.44);
+  }
+  // Carved stone stairwell side curbs framing the descent
+  for (const side of [-1, 1]) {
+    const curb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.95, 5.4), stoneMat);
+    curb.position.set(side * 3.55, subLocalFloorY * 0.5 + 0.25, -22.2);
+    curb.rotation.x = Math.atan2(-subLocalFloorY, stairSpanZ);
+    curb.castShadow = true;
+    curb.receiveShadow = true;
+    g.add(curb);
   }
 
-  // 2. Dramatic Mountain-Base Carved Stone Portal & Flanking Mountain Buttresses
+  // Lower Subterranean Chambers (Abyssal Hall, West Bone Crypt, East Sunken Pool) at y = -2.50 (world -0.95m)
+  addFloorSlab(-7.5, 7.5, -36.5, -24.5, subLocalFloorY - 0.02, 0.42);
+  addFloorSlab(-12.7, -5.2, -35.1, -26.3, subLocalFloorY - 0.02, 0.42);
+  addFloorSlab(5.2, 12.7, -35.1, -26.3, subLocalFloorY - 0.02, 0.42);
+
+  // 2. Mountain-Base Carved Stone Portal & Deep Grounded Mountain-Skirt Buttresses (sealing cave-mountain seam)
   const mouthBlocks: [number, number, number, number, number, number, number][] = [
-    [-4.3, 2.3, 0.4, 2.1, 3.2, 2.5, 0.25],
-    [4.3, 2.3, 0.4, 2.1, 3.2, 2.5, -0.22],
-    [-7.4, 3.2, -1.2, 3.2, 4.4, 3.2, 0.4],
-    [7.4, 3.2, -1.2, 3.2, 4.4, 3.2, -0.35],
-    [0, 5.2, 0.1, 5.4, 1.65, 2.8, 0.08], // craggy overhanging brow
-    [-2.8, 4.6, -0.25, 2.5, 1.55, 2.6, -0.18],
-    [2.8, 4.6, -0.25, 2.5, 1.55, 2.6, 0.2],
+    [-4.3, 1.9, 0.3, 2.25, 3.9, 2.7, 0.25],
+    [4.3, 1.9, 0.3, 2.25, 3.9, 2.7, -0.22],
+    [-7.2, 2.1, -1.1, 3.4, 4.9, 3.5, 0.4],
+    [7.2, 2.1, -1.1, 3.4, 4.9, 3.5, -0.35],
+    // Deep portal shoulder anchors sunk below terrain apron so hillside meets cave seamlessly
+    [-5.4, 1.2, -3.4, 2.8, 4.6, 3.4, 0.18],
+    [5.4, 1.2, -3.4, 2.8, 4.6, 3.4, -0.18],
+    [-6.6, 1.6, -6.2, 3.2, 5.0, 3.6, 0.32],
+    [6.6, 1.6, -6.2, 3.2, 5.0, 3.6, -0.32],
+    [0, 5.1, 0.1, 5.8, 1.85, 3.1, 0.08], // craggy overhanging brow
+    [-3.1, 4.5, -0.25, 2.8, 1.8, 2.8, -0.18],
+    [3.1, 4.5, -0.25, 2.8, 1.8, 2.8, 0.2],
   ];
   for (const [x, y, z, sx, sy, sz, ry] of mouthBlocks) {
     const m = new THREE.Mesh(rockGeo, stoneMat);
@@ -110,17 +169,22 @@ export function buildMountainCaveInterior(
     g.add(m);
   }
 
-  // Towering faceted Mountain Crag Mass rising seamlessly over the entire 34m deep cave complex
+  // Towering faceted Mountain Crag Mass rising seamlessly over the entire cave & subterranean complex
   const mountainCrags: [number, number, number, number, number, number, number][] = [
-    [0, 8.6, -7.0, 9.8, 4.8, 8.8, 0.2],
-    [-8.5, 7.6, -12.0, 7.2, 5.2, 9.2, 0.65],
-    [8.5, 7.4, -12.0, 7.2, 5.0, 9.2, -0.55],
-    [0, 11.4, -16.5, 12.2, 6.2, 10.6, -0.25],
-    [-9.2, 9.2, -23.0, 7.5, 5.6, 9.6, 0.45],
-    [9.2, 9.0, -23.0, 7.5, 5.4, 9.6, -0.4],
-    [0, 12.6, -28.0, 10.6, 6.8, 9.8, 0.15],
-    [-5.8, 8.6, -33.5, 6.2, 5.4, 6.8, 0.3],
-    [5.8, 8.4, -33.5, 6.2, 5.2, 6.8, -0.3],
+    [-6.2, 5.6, -4.6, 5.8, 4.8, 5.4, 0.35],
+    [6.2, 5.5, -4.6, 5.8, 4.8, 5.4, -0.35],
+    [0, 8.6, -6.8, 10.2, 5.2, 9.2, 0.2],
+    [-9.8, 6.6, -12.5, 7.8, 6.0, 9.6, 0.65],
+    [9.8, 6.4, -12.5, 7.8, 5.8, 9.6, -0.55],
+    [0, 11.4, -16.5, 12.6, 6.4, 11.0, -0.25],
+    [-10.2, 7.2, -23.2, 8.0, 6.4, 10.2, 0.45],
+    [10.2, 7.0, -23.2, 8.0, 6.2, 10.2, -0.4],
+    [0, 12.4, -28.5, 11.2, 7.0, 10.8, 0.15],
+    [-10.4, 6.4, -31.8, 7.4, 6.4, 9.2, 0.38],
+    [10.4, 6.2, -31.8, 7.4, 6.2, 9.2, -0.38],
+    [-6.4, 7.6, -36.5, 7.0, 6.6, 7.8, 0.3],
+    [6.4, 7.4, -36.5, 7.0, 6.4, 7.8, -0.3],
+    [0, 8.2, -37.5, 8.4, 6.8, 6.8, 0.1],
   ];
   for (const [x, y, z, sx, sy, sz, ry] of mountainCrags) {
     const crag = new THREE.Mesh(rockGeo, stoneMat);
@@ -132,38 +196,45 @@ export function buildMountainCaveInterior(
     g.add(crag);
   }
 
-  // 3. Multi-Room Hollow Interior Cavern Walls & Vaulted Ceilings (zero rocks inside corridors!)
+  // 3. Multi-Room & Subterranean Hollow Cavern Walls & Vaulted Ceilings (corridors & doorways completely clear!)
   const wallRing: [number, number, number, number, number, number][] = [
-    // Entry tunnel sides (z: -1.5 to -7)
-    [-3.7, 2.5, -2.5, 1.65, 3.2, 2.4],
-    [3.7, 2.5, -2.5, 1.65, 3.2, 2.4],
-    [-3.9, 2.5, -5.6, 1.75, 3.2, 2.3],
-    [3.9, 2.5, -5.6, 1.75, 3.2, 2.3],
-    // Central hub NW/NE/SW/SE shoulders framing side passages
-    [-6.6, 2.6, -7.8, 1.85, 3.4, 2.1],
-    [6.6, 2.6, -7.8, 1.85, 3.4, 2.1],
-    [-6.6, 2.6, -18.4, 1.9, 3.4, 2.2],
-    [6.6, 2.6, -18.4, 1.9, 3.4, 2.2],
-    // West Crystal Grotto enclosure (x: -12.2..-6, z: -16.8..-9.2)
-    [-9.2, 2.6, -8.5, 2.8, 3.4, 1.85],
-    [-12.6, 2.7, -11.5, 2.1, 3.5, 2.6],
-    [-12.6, 2.7, -14.8, 2.1, 3.5, 2.6],
-    [-9.2, 2.6, -17.6, 2.8, 3.4, 1.85],
-    // East Spring Vault enclosure (x: +6..+12.2, z: -17.2..-9.2)
-    [9.2, 2.6, -8.5, 2.8, 3.4, 1.85],
-    [12.6, 2.7, -11.5, 2.1, 3.5, 2.6],
-    [12.6, 2.7, -14.8, 2.1, 3.5, 2.6],
-    [9.2, 2.6, -17.8, 2.8, 3.4, 1.85],
-    // Deep Sanctum Corridor & Boss Alcove (z: -20 to -34.2)
-    [-5.8, 2.6, -21.5, 1.85, 3.5, 2.6],
-    [5.8, 2.6, -21.5, 1.85, 3.5, 2.6],
-    [-6.2, 2.6, -25.6, 1.95, 3.5, 2.8],
-    [6.2, 2.6, -25.6, 1.95, 3.5, 2.8],
-    [-6.2, 2.6, -29.8, 1.95, 3.5, 2.8],
-    [6.2, 2.6, -29.8, 1.95, 3.5, 2.8],
-    [-4.2, 2.7, -34.0, 2.4, 3.6, 2.2],
-    [0.0, 2.8, -34.6, 3.9, 3.7, 2.4],
-    [4.2, 2.7, -34.0, 2.4, 3.6, 2.2],
+    // Entry tunnel sides (z: -1.5 to -7.8)
+    [-3.7, 2.2, -2.5, 1.65, 3.6, 2.4],
+    [3.7, 2.2, -2.5, 1.65, 3.6, 2.4],
+    [-3.9, 2.2, -5.8, 1.75, 3.6, 2.5],
+    [3.9, 2.2, -5.8, 1.75, 3.6, 2.5],
+    // Central hub shoulders framing wide West/East side grotto & stairwell arches
+    [-6.9, 2.3, -7.8, 1.85, 3.6, 2.2],
+    [6.9, 2.3, -7.8, 1.85, 3.6, 2.2],
+    [-6.8, 2.1, -19.2, 2.1, 3.8, 2.2],
+    [6.8, 2.1, -19.2, 2.1, 3.8, 2.2],
+    // West Crystal Terrace enclosure (x: -13..-5, z: -18.5..-9.5)
+    [-9.6, 2.5, -8.8, 3.1, 3.8, 1.9],
+    [-13.2, 2.6, -12.0, 2.1, 3.8, 2.8],
+    [-13.2, 2.6, -15.6, 2.1, 3.8, 2.8],
+    [-9.6, 2.5, -18.9, 3.1, 3.8, 1.9],
+    // East Spring Vault enclosure (x: +5..+13, z: -19..-9.5)
+    [9.6, 2.3, -8.8, 3.1, 3.8, 1.9],
+    [13.1, 2.3, -12.0, 2.1, 4.0, 2.8],
+    [13.1, 2.3, -15.6, 2.1, 4.0, 2.8],
+    [9.6, 2.3, -19.1, 3.1, 3.9, 1.9],
+    // Grand Subterranean Stairwell flanking rock walls (z: -20.2..-24.8, extending deep below y=-2.8)
+    [-4.9, 0.8, -21.2, 1.95, 4.8, 2.4],
+    [4.9, 0.8, -21.2, 1.95, 4.8, 2.4],
+    [-5.1, 0.5, -23.8, 2.05, 5.1, 2.4],
+    [5.1, 0.5, -23.8, 2.05, 5.1, 2.4],
+    // Lower Subterranean Abyssal Hall shoulders & Crypt/Pool enclosures (deep down to y=-2.8)
+    [-8.6, 0.8, -25.4, 2.6, 5.2, 2.0],
+    [8.6, 0.8, -25.4, 2.6, 5.2, 2.0],
+    [-13.4, 0.9, -28.6, 2.2, 5.2, 2.8],
+    [13.4, 0.9, -28.6, 2.2, 5.2, 2.8],
+    [-13.4, 0.9, -32.6, 2.2, 5.2, 2.8],
+    [13.4, 0.9, -32.6, 2.2, 5.2, 2.8],
+    [-9.8, 0.9, -35.8, 2.9, 5.2, 2.0],
+    [9.8, 0.9, -35.8, 2.9, 5.2, 2.0],
+    [-4.6, 1.0, -37.1, 2.6, 5.2, 2.2],
+    [0.0, 1.1, -37.5, 4.2, 5.3, 2.4],
+    [4.6, 1.0, -37.1, 2.6, 5.2, 2.2],
   ];
   for (let i = 0; i < wallRing.length; i++) {
     const [x, y, z, sx, sy, sz] = wallRing[i];
@@ -176,15 +247,17 @@ export function buildMountainCaveInterior(
     g.add(wall);
   }
 
-  // Vaulted Cavern Ceilings sealing all 5 chambers overhead (height >= 5.3m so Close camera stays comfortably below ceiling)
+  // Vaulted Cavern Ceilings sealing all 8 chambers overhead
   const ceilingSlabs: [number, number, number, number, number, number][] = [
-    [0, 5.5, -3.5, 5.2, 1.35, 4.2],
-    [0, 5.7, -10.5, 7.6, 1.45, 5.2],
-    [0, 5.7, -16.8, 7.6, 1.45, 5.0],
-    [-9.2, 5.5, -13.0, 4.6, 1.4, 5.2],
-    [9.2, 5.5, -13.0, 4.6, 1.4, 5.2],
-    [0, 5.65, -24.0, 6.8, 1.5, 5.4],
-    [0, 5.65, -30.8, 6.8, 1.5, 5.4],
+    [0, 5.5, -3.5, 5.4, 1.35, 4.4],
+    [0, 5.8, -10.5, 7.8, 1.45, 5.2],
+    [0, 5.8, -16.8, 7.8, 1.45, 5.0],
+    [-9.4, 5.7, -13.8, 4.8, 1.4, 5.4],
+    [9.4, 5.6, -14.2, 4.8, 1.4, 5.4],
+    [0, 5.6, -22.5, 5.6, 1.5, 4.8],
+    [0, 5.7, -30.5, 8.2, 1.55, 6.8],
+    [-9.4, 5.5, -30.6, 4.8, 1.5, 5.4],
+    [9.4, 5.5, -30.6, 4.8, 1.5, 5.4],
   ];
   for (let i = 0; i < ceilingSlabs.length; i++) {
     const [x, y, z, sx, sy, sz] = ceilingSlabs[i];
@@ -197,18 +270,22 @@ export function buildMountainCaveInterior(
     g.add(ceil);
   }
 
-  // Warm flickering Wall Torches mounted along rock pillars & cavern walls
+  // Warm flickering Wall Torches mounted along rock pillars, stairwell & subterranean halls
   const torchPositions: [number, number, number, number, number, boolean, number][] = [
     [-2.4, 2.25, -2.6, 1.0, 0.0, true, 0.3],
     [2.4, 2.25, -5.2, -1.0, 0.0, true, 1.6],
-    [-5.1, 2.4, -8.8, 0.9, 0.4, false, 2.9],
-    [5.1, 2.4, -17.2, -0.9, -0.4, true, 4.1],
-    [-10.6, 2.35, -12.8, 1.0, 0.0, false, 5.2],
-    [10.6, 2.35, -12.8, -1.0, 0.0, true, 6.4],
-    [-4.3, 2.4, -23.5, 1.0, 0.0, false, 7.6],
-    [4.3, 2.4, -27.2, -1.0, 0.0, true, 8.8],
-    [-2.6, 2.5, -32.2, 0.7, 0.7, true, 10.1],
-    [2.6, 2.5, -32.2, -0.7, 0.7, false, 11.4],
+    [-5.4, 2.4, -8.8, 0.9, 0.4, false, 2.9],
+    [5.4, 2.4, -17.2, -0.9, -0.4, true, 4.1],
+    [-11.0, 3.1, -13.8, 1.0, 0.0, false, 5.2],
+    [11.0, 1.95, -14.2, -1.0, 0.0, true, 6.4],
+    [-3.1, 1.35, -21.0, 1.0, 0.0, false, 7.6],
+    [3.1, 0.25, -23.4, -1.0, 0.0, true, 8.8],
+    [-6.6, -0.35, -27.2, 1.0, 0.0, false, 10.1],
+    [6.6, -0.35, -27.2, -1.0, 0.0, false, 11.4],
+    [-11.4, -0.35, -31.2, 1.0, 0.0, true, 12.2],
+    [11.4, -0.35, -31.2, -1.0, 0.0, false, 13.1],
+    [-3.0, -0.3, -35.0, 0.7, 0.7, true, 14.0],
+    [3.0, -0.3, -35.0, -0.7, 0.7, false, 14.9],
   ];
   for (const [tx, ty, tz, nx, nz, realPt, ph] of torchPositions) {
     addWallTorch(g, tx, ty, tz, nx, nz, flameMeshes, torchLights, realPt, ph);
@@ -222,9 +299,11 @@ export function buildMountainCaveInterior(
     [-4.2, 4.45, -14.2, 1.2],
     [-8.6, 4.4, -12.0, 1.0],
     [8.8, 4.4, -14.4, 1.05],
-    [3.8, 4.4, -22.2, 1.15],
-    [-2.8, 4.45, -26.5, 1.05],
-    [2.2, 4.35, -30.8, 0.95],
+    [2.4, 4.35, -22.2, 1.15],
+    [-3.8, 4.3, -29.2, 1.15],
+    [3.4, 4.3, -32.8, 1.05],
+    [-9.2, 4.25, -30.5, 1.0],
+    [9.2, 4.25, -30.5, 1.0],
   ];
   for (const [x, y, z, sc] of stalactites) {
     const st = new THREE.Mesh(stalactiteGeo, darkInteriorMat);
@@ -234,18 +313,18 @@ export function buildMountainCaveInterior(
     g.add(st);
   }
 
-  // 4. Interior Cave Rocks, Boulders & Stalagmites tucked around the cavern perimeter
+  // 4. Interior Cave Rocks, Boulders & Stalagmites tucked cleanly against chamber walls (corridors kept clear)
   const interiorRocks: [number, number, number, number, number, boolean][] = [
-    [-3.7, 0.5, -3.6, 1.05, 0.78, true],
-    [-4.1, 0.65, -7.2, 1.25, 0.95, true],
-    [-3.2, 0.42, -9.8, 0.95, 0.68, true],
-    [3.8, 0.55, -3.4, 1.1, 0.82, true],
-    [4.0, 0.68, -6.8, 1.2, 0.92, true],
-    [3.1, 0.48, -9.9, 1.05, 0.74, true],
-    [-0.8, 0.52, -10.9, 1.3, 0.82, true],
-    [1.4, 0.36, -10.7, 0.9, 0.62, false],
-    [-2.1, 0.25, -5.1, 0.62, 0.45, true],
-    [2.4, 0.28, -8.2, 0.68, 0.48, true],
+    [-3.5, 0.45, -3.6, 0.95, 0.72, true],
+    [3.5, 0.48, -3.4, 0.98, 0.74, true],
+    [-5.8, 0.55, -7.8, 1.05, 0.82, true],
+    [5.8, 0.55, -7.8, 1.05, 0.82, true],
+    [-11.8, 1.25, -14.0, 1.05, 0.78, true],
+    [11.6, -0.05, -14.4, 0.95, 0.68, true],
+    [-6.6, -2.08, -26.2, 1.05, 0.82, true],
+    [6.6, -2.08, -26.2, 1.05, 0.82, true],
+    [-11.8, -2.02, -31.8, 1.1, 0.88, true],
+    [11.8, -2.02, -31.8, 1.1, 0.88, true],
     // Entrance flanking mossy boulders outside mouth
     [-3.4, 0.42, 2.3, 0.95, 0.66, true],
     [3.5, 0.38, 2.6, 0.88, 0.62, true],
@@ -272,11 +351,12 @@ export function buildMountainCaveInterior(
   // Rising pointed stalagmites beside the wall boulders
   const stalagmiteGeo = new THREE.ConeGeometry(0.32, 1.65, 10);
   const stalagmites: [number, number, number, number][] = [
-    [-4.3, 0.75, -5.2, 1.05],
-    [-3.6, 0.55, -8.6, 0.82],
-    [4.2, 0.8, -5.1, 1.12],
-    [3.7, 0.58, -8.8, 0.86],
-    [0.2, 0.65, -11.3, 0.92],
+    [-3.4, 0.72, -5.2, 0.95],
+    [3.4, 0.75, -5.1, 1.0],
+    [-5.9, 0.55, -18.2, 0.92],
+    [5.9, 0.55, -18.2, 0.92],
+    [-11.4, -1.78, -28.8, 1.05],
+    [11.4, -1.78, -33.2, 1.05],
   ];
   for (const [x, y, z, sc] of stalagmites) {
     const sm = new THREE.Mesh(stalagmiteGeo, darkInteriorMat);
@@ -286,17 +366,16 @@ export function buildMountainCaveInterior(
     g.add(sm);
   }
 
-  // 5. Lush Damp Moss Patches on cave mouth brow, damp floor corners & walls
+  // 5. Lush Damp Moss Patches on cave mouth brow & chamber corners
   const mossPads: [number, number, number, number, number, number][] = [
     [0, 5.95, 0.55, 3.8, 0.55, 1.6], // overhanging cave mouth moss brow
     [-2.5, 4.95, 0.75, 1.9, 0.45, 1.2],
     [2.4, 4.85, 0.8, 1.85, 0.42, 1.2],
-    [-3.1, 0.08, -2.1, 1.5, 0.16, 1.3],
-    [3.0, 0.08, -2.4, 1.4, 0.15, 1.2],
-    [-2.7, 0.07, -7.8, 1.7, 0.16, 1.5],
-    [2.6, 0.07, -6.2, 1.5, 0.15, 1.4],
-    [-0.4, 0.07, -9.2, 2.0, 0.16, 1.4],
-    [0.5, 0.06, -6.4, 2.3, 0.12, 2.1], // damp mossy hollow under the carcass
+    [-2.4, 0.02, -2.1, 1.2, 0.14, 1.2],
+    [2.4, 0.02, -2.4, 1.2, 0.14, 1.2],
+    [-5.1, 0.02, -8.4, 1.6, 0.14, 1.4],
+    [5.1, 0.02, -8.4, 1.5, 0.14, 1.4],
+    [-9.2, -2.46, -30.5, 2.4, 0.12, 2.2], // damp mossy hollow under the carcass in West Bone Crypt
   ];
   for (let i = 0; i < mossPads.length; i++) {
     const [x, y, z, sx, sy, sz] = mossPads[i];
@@ -441,11 +520,11 @@ export function buildMountainCaveInterior(
     bone.add(shaft, endL, endR);
     carcass.add(bone);
   }
-  carcass.position.set(-0.2, 0.08, -28.4);
-  carcass.rotation.y = 0.25;
+  carcass.position.set(-9.0, -2.44, -30.5);
+  carcass.rotation.y = 0.28;
   g.add(carcass);
 
-  // 7. Moody Cave Interior Lighting (cool daylight bounce at mouth + crystal/sanctum fills)
+  // 7. Moody Cave Interior Lighting (cool daylight bounce at mouth + upper & subterranean crystal/sanctum fills)
   const mouthBounce = new THREE.PointLight('#82ACD4', 3.4, 16, 1.5);
   mouthBounce.position.set(0, 3.1, -2.2);
   g.add(mouthBounce);
@@ -455,8 +534,12 @@ export function buildMountainCaveInterior(
   g.add(hubFill);
 
   const grottoCrystalLight = new THREE.PointLight('#4FE3FF', 3.2, 13, 1.4);
-  grottoCrystalLight.position.set(-9.2, 2.3, -13.0);
+  grottoCrystalLight.position.set(-9.8, 2.9, -14.0);
   g.add(grottoCrystalLight);
+
+  const abyssalGlow = new THREE.PointLight('#38BDF8', 3.0, 18, 1.35);
+  abyssalGlow.position.set(0, 0.8, -30.5);
+  g.add(abyssalGlow);
 
   return g;
 }
@@ -1554,7 +1637,8 @@ export function buildCavesGroup(
     cz: number,
     widthSpan: number,
     depthSpan: number,
-    flow: number
+    flow: number,
+    localY = 0.08
   ) => {
     const springMat = new MeshStandardNodeMaterial({
       color: new THREE.Color('#2AA8DF'),
@@ -1577,7 +1661,7 @@ export function buildCavesGroup(
       springMat
     );
     creek.rotation.x = -Math.PI / 2;
-    creek.position.set(cx, 0.08, cz);
+    creek.position.set(cx, localY, cz);
     parent.add(creek);
   };
 
@@ -1923,7 +2007,7 @@ export function buildCavesGroup(
         cave.cavityDepth ?? 1
       );
 
-      // X-Ray see-through interior overlay for the 5 rooms of The Cursed Caves inside the solid mountain
+      // X-Ray see-through interior overlay for all 8 stepped & subterranean chambers of Shadowrock Cavern
       const mainXRayGroup = new THREE.Group();
       for (let rIdx = 0; rIdx < MOUNTAIN_CAVE_ROOMS.length; rIdx++) {
         const r = MOUNTAIN_CAVE_ROOMS[rIdx];
@@ -1931,52 +2015,74 @@ export function buildCavesGroup(
         const rd = r.zMax - r.zMin;
         const rcx = (r.xMin + r.xMax) * 0.5;
         const rcz = (r.zMin + r.zMax) * 0.5;
-        const roomBoxGeo = new THREE.BoxGeometry(rw, 4.4, rd, 2, 2, 3);
+        const localBaseY = r.floorY - MountainCave.floorY;
+        const localTopY = r.ceilingY - MountainCave.floorY;
+        const rh = Math.max(3.6, localTopY - localBaseY);
+        const roomBoxGeo = new THREE.BoxGeometry(rw, rh, rd, 2, 2, 3);
         const roomShell = new THREE.Mesh(roomBoxGeo, xRaySafeDomeMat);
-        roomShell.position.set(rcx, 2.25, rcz);
+        roomShell.position.set(rcx, localBaseY + rh * 0.5, rcz);
         const roomWire = new THREE.Mesh(roomBoxGeo, xRaySafeWireMat);
-        roomWire.position.set(rcx, 2.25, rcz);
+        roomWire.position.set(rcx, localBaseY + rh * 0.5, rcz);
         const roomFloor = new THREE.Mesh(new THREE.PlaneGeometry(rw * 0.94, rd * 0.94), xRayFloorDiscMat);
         roomFloor.rotation.x = -Math.PI / 2;
-        roomFloor.position.set(rcx, 0.1 + rIdx * 0.005, rcz);
+        roomFloor.position.set(rcx, localBaseY + 0.08 + rIdx * 0.005, rcz);
         mainXRayGroup.add(roomShell, roomWire, roomFloor);
       }
       registerXRayOverlay(mainXRayGroup);
       mainG.add(mainXRayGroup);
 
-      // West Crystal Grotto glowing clusters
+      // West Crystal Terrace + Subterranean Abyssal Hall glowing crystal clusters
       if ((cave.crystalDensity ?? 0.5) > 0.1) {
         const extraCrystals = Math.max(6, Math.round((cave.crystalDensity ?? 0.5) * 10));
         for (let ci = 0; ci < extraCrystals; ci++) {
           const crys = new THREE.Mesh(new THREE.OctahedronGeometry(0.28 + (ci % 3) * 0.09, 0), crystalMat);
           crys.position.set(
-            -7.5 - (ci % 4) * 1.1,
-            0.55 + (ci % 2) * 0.35,
-            -10.2 - ((ci * 1.45) % 5.5)
+            -9.4 - (ci % 3) * 1.0,
+            1.25 + (ci % 2) * 0.35,
+            -11.2 - ((ci * 1.45) % 5.8)
           );
           crys.scale.set(0.75, 1.6, 0.75);
           mainG.add(crys);
         }
+        // Lower subterranean crystal clusters flanking the Abyssal Hall
+        const subCrystalSpots: [number, number, number][] = [
+          [-6.4, -2.05, -28.0],
+          [6.4, -2.05, -28.0],
+          [-5.6, -2.05, -34.2],
+          [5.6, -2.05, -34.2],
+          [0.0, -2.02, -35.6],
+        ];
+        for (let si = 0; si < subCrystalSpots.length; si++) {
+          const [sx, sy, sz] = subCrystalSpots[si];
+          const crys = new THREE.Mesh(new THREE.OctahedronGeometry(0.36 + (si % 2) * 0.12, 0), crystalMat);
+          crys.position.set(sx, sy, sz);
+          crys.scale.set(0.82, 1.85, 0.82);
+          crys.rotation.y = si * 0.9;
+          mainG.add(crys);
+        }
       }
-      // East Underground Spring Vault water pool
+      // East Underground Spring Vault water pool (stepped down -0.40m) + Lower Subterranean East Sunken Pool (-2.50m)
       if (cave.hasSpring !== false) {
-        attachInteriorSpring(mainG, 9.4, -13.0, 3.8, 5.4, cave.springFlow ?? 0.75);
+        attachInteriorSpring(mainG, 10.4, -14.5, 3.2, 6.2, cave.springFlow ?? 0.75, -0.34);
+        attachInteriorSpring(mainG, 9.6, -30.7, 4.4, 5.8, cave.springFlow ?? 0.75, -2.44);
       }
-      // Floor puddles in Main Mountain Cave
+      // Floor puddles across upper & subterranean chambers (placed at each room's exact local floor height)
       if ((cave.puddleDensity ?? 0.45) > 0.08) {
         const puddleSpots: [number, number, number][] = [
-          [-1.6, -5.2, 1.5],
-          [1.8, -11.4, 2.1],
-          [-2.2, -19.5, 1.8],
-          [0.4, -26.2, 2.2],
+          [-1.4, -5.2, 1.3],
+          [1.8, -11.4, 1.9],
+          [-2.0, -17.2, 1.6],
+          [-0.6, -28.4, 2.2],
+          [2.4, -32.6, 1.8],
         ];
         puddleSpots.forEach(([px, pz, pr], pIdx) => {
+          const localY = sampleMountainCaveLocalSurface(px, pz).floorY - MountainCave.floorY;
           const pMesh = new THREE.Mesh(
             new THREE.CircleGeometry(pr * (0.65 + (cave.puddleDensity ?? 0.45) * 0.65), 20),
             puddleWaterMat
           );
           pMesh.rotation.x = -Math.PI / 2;
-          pMesh.position.set(px, 0.065 + pIdx * 0.004, pz);
+          pMesh.position.set(px, localY + 0.045 + pIdx * 0.004, pz);
           mainG.add(pMesh);
         });
       }
@@ -1984,27 +2090,29 @@ export function buildCavesGroup(
       if ((cave.grassDensity ?? 0.25) > 0.08) {
         const tuftCount = Math.round((cave.grassDensity ?? 0.25) * 14);
         for (let gi = 0; gi < tuftCount; gi++) {
-          const gx = ((gi % 4) - 1.5) * 2.1;
-          const gz = -2.5 - gi * 1.9;
-          spawnCaveGrassTuft(mainG, gx, 0.03, gz, 0.95, gi);
+          const gx = ((gi % 4) - 1.5) * 1.8;
+          const gz = -2.5 - gi * 2.2;
+          const localY = sampleMountainCaveLocalSurface(gx, gz).floorY - MountainCave.floorY;
+          spawnCaveGrassTuft(mainG, gx, localY + 0.01, gz, 0.95, gi);
         }
       }
       // Ceiling Drips falling into puddles in Main Mountain Cave
       if (cave.hasCeilingDrips !== false && (cave.dripRate ?? 0.6) > 0.05) {
         const dripAnchors: [number, number, number][] = [
-          [-1.6, 4.35, -5.2],
+          [-1.4, 4.35, -5.2],
           [1.8, 4.4, -11.4],
-          [-8.4, 4.25, -12.4],
-          [9.2, 4.25, -13.2],
-          [-2.2, 4.35, -19.5],
-          [0.4, 4.3, -26.2],
+          [-9.6, 4.25, -13.4],
+          [10.0, 4.25, -14.2],
+          [-0.6, 4.3, -28.4],
+          [8.8, 4.25, -30.5],
         ];
         dripAnchors.forEach(([dx, dy, dz], idx) => {
+          const localY = sampleMountainCaveLocalSurface(dx, dz).floorY - MountainCave.floorY;
           spawnCeilingDrip(
             mainG,
             dx,
             dy,
-            0.03,
+            localY + 0.02,
             dz,
             MountainCave.x + dx,
             MountainCave.z + dz,
@@ -2018,7 +2126,7 @@ export function buildCavesGroup(
         const batTotal = Math.max(1, cave.batCount ?? 6);
         for (let bi = 0; bi < batTotal; bi++) {
           const bx = (((bi * 37) % 11) - 5) * 0.72;
-          const bz = -4.2 - (bi / batTotal) * 24.5;
+          const bz = -4.2 - (bi / batTotal) * 28.0;
           const by = 4.35;
           spawnHangingBat(
             mainG,

@@ -1,8 +1,11 @@
+import * as THREE from 'three';
 import type {
   CaveGrotto,
+  CaveTunnelNode,
   EnvironmentType,
   GameLevel,
   ScatterItem,
+  TerrainData,
   WallColliderBox,
 } from '../../types/maker';
 import {
@@ -276,29 +279,65 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
     }
   }
 
-  // 2. Carved Cave Grottos (excluding primary MountainCave which has its own interior collider)
+  // 2. Carved Cave Grottos & Main MountainCave exterior rock walls
   if (env === 'openWorld' && level.terrain?.caves) {
     for (const cave of level.terrain.caves) {
-      if (Math.hypot(cave.x - MountainCave.x, cave.z - MountainCave.z) < 6) continue;
+      // Main MountainCave exterior buttresses & perimeter rock walls (blocking outside walk-throughs below roof height)
+      if (Math.hypot(cave.x - MountainCave.x, cave.z - MountainCave.z) < 6) {
+        const yaw = MountainCave.yaw;
+        const ceilMaxY = MountainCave.floorY + MountainCave.ceilingHeight + 0.5;
+        const baseMinY = MountainCave.subFloorY - 1.0;
+        const addCaveWall = (lx: number, lz: number, hw: number, hd: number) => {
+          const [wx, wz] = fromMountainCaveLocal(lx, lz);
+          addObbCollider(cells, wx, wz, yaw, hw, hd, undefined, baseMinY, ceilMaxY);
+        };
+        // Mouth flanking buttresses (mouthBlocks at ±4.3, ±7.4) leaving central entrance |lx| < 2.65 open
+        addCaveWall(-6.3, -0.4, 3.6, 1.5);
+        addCaveWall(6.3, -0.4, 3.6, 1.5);
+        // Entry corridor exterior shoulders (z: -9.0..-2.0)
+        addCaveWall(-5.2, -5.2, 2.3, 3.8);
+        addCaveWall(5.2, -5.2, 2.3, 3.8);
+        // Outer perimeter walls enclosing Central, West/East Grottoes, Stairwell & Subterranean Halls
+        addCaveWall(-13.6, -14.2, 1.4, 6.2);
+        addCaveWall(13.6, -14.2, 1.4, 6.2);
+        addCaveWall(-5.8, -22.2, 2.1, 3.2);
+        addCaveWall(5.8, -22.2, 2.1, 3.2);
+        addCaveWall(-13.8, -30.8, 1.4, 5.8);
+        addCaveWall(13.8, -30.8, 1.4, 5.8);
+        addCaveWall(0, -37.6, 13.8, 1.3);
+        continue;
+      }
+
+      // Spline-carved tunnels have dedicated continuous spline collision (skip fake circle blockers at mouth)
+      if (cave.tunnelNodes && cave.tunnelNodes.length > 0) continue;
+
       const s = Math.max(0.35, cave.scale || 1);
-      const cos = Math.cos(cave.rotation || 0);
-      const sin = Math.sin(cave.rotation || 0);
+      const ew = cave.entranceWidth ?? 1.0;
+      const eh = cave.entranceHeight ?? 1.0;
+      const cw = cave.cavityWidth ?? 1.0;
+      const cd = cave.cavityDepth ?? 1.0;
+      const rot = cave.rotation || 0;
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
       const toWorld = (lx: number, lz: number): [number, number] => [
         cave.x + lx * cos + lz * sin,
         cave.z - lx * sin + lz * cos,
       ];
-      // Left and right stone entrance pillars
-      const [lpX, lpZ] = toWorld(-1.65 * s, 0.15 * s);
-      const [rpX, rpZ] = toWorld(1.65 * s, 0.15 * s);
-      addCircleCollider(cells, lpX, lpZ, 1.15 * s);
-      addCircleCollider(cells, rpX, rpZ, 1.15 * s);
-      // Solid back cave wall and curved side shoulders
-      const [bwX, bwZ] = toWorld(0, -1.65 * s);
-      const [blX, blZ] = toWorld(-1.35 * s, -1.25 * s);
-      const [brX, brZ] = toWorld(1.35 * s, -1.25 * s);
-      addCircleCollider(cells, bwX, bwZ, 1.65 * s);
-      addCircleCollider(cells, blX, blZ, 1.2 * s);
-      addCircleCollider(cells, brX, brZ, 1.2 * s);
+      const grottoY = cave.floorElevation ?? sampleTerrainHeight(level.terrain, cave.x, cave.z);
+      const minY = grottoY - 0.8;
+      const maxY = grottoY + 3.2 * eh * s;
+      // Left and right stone entrance pillars matching visual pillar positions
+      const [lpX, lpZ] = toWorld(-1.65 * ew * s, 0);
+      const [rpX, rpZ] = toWorld(1.65 * ew * s, 0);
+      addCircleCollider(cells, lpX, lpZ, 0.95 * s, { minY, maxY });
+      addCircleCollider(cells, rpX, rpZ, 0.95 * s, { minY, maxY });
+      // Solid back cave wall and left/right chamber walls matching visual cavity dimensions
+      const [bwX, bwZ] = toWorld(0, -1.9 * cd * s);
+      const [blX, blZ] = toWorld(-1.75 * cw * s, -1.2 * cd * s);
+      const [brX, brZ] = toWorld(1.75 * cw * s, -1.2 * cd * s);
+      addObbCollider(cells, bwX, bwZ, rot, 1.65 * cw * s, 0.85 * s, undefined, minY, maxY);
+      addObbCollider(cells, blX, blZ, rot, 0.72 * s, 1.45 * cd * s, undefined, minY, maxY);
+      addObbCollider(cells, brX, brZ, rot, 0.72 * s, 1.45 * cd * s, undefined, minY, maxY);
     }
   }
 
@@ -709,6 +748,338 @@ function resolveGridObstacles(
   return [nx, nz];
 }
 
+interface CachedTunnelSample {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  rx: number;
+  rz: number;
+  radius: number;
+  height: number;
+}
+
+interface CachedCarvedTunnelCollider {
+  nodesRef: CaveTunnelNode[];
+  floorElevation: number | undefined;
+  scale: number;
+  rotation: number;
+  baseFloorY: number;
+  maxCeilY: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  samples: CachedTunnelSample[];
+  startOpen: boolean;
+  endOpen: boolean;
+}
+
+const carvedTunnelColliderCache = new WeakMap<CaveGrotto, CachedCarvedTunnelCollider>();
+
+function getCarvedTunnelCollider(
+  cave: CaveGrotto,
+  terrain: TerrainData
+): CachedCarvedTunnelCollider | null {
+  const nodes = cave.tunnelNodes;
+  if (!nodes || nodes.length === 0) return null;
+  const cached = carvedTunnelColliderCache.get(cave);
+  if (
+    cached &&
+    cached.nodesRef === nodes &&
+    cached.floorElevation === cave.floorElevation &&
+    cached.scale === cave.scale &&
+    cached.rotation === cave.rotation
+  ) {
+    return cached;
+  }
+
+  const baseFloorY =
+    cave.floorElevation ??
+    nodes[0]?.floorY ??
+    sampleTerrainHeight(terrain, cave.x, cave.z);
+
+  const pts = nodes.map((n) => ({
+    x: n.x,
+    z: n.z,
+    radius: Math.max(2.0, n.radius || 3.4),
+    height: Math.max(2.8, n.height || 4.2),
+  }));
+
+  let totalDist = 0;
+  for (let i = 1; i < pts.length; i++) {
+    totalDist += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  }
+
+  const samples: CachedTunnelSample[] = [];
+  if (pts.length === 1 || totalDist < 0.75) {
+    const p0 = pts[0];
+    const rot = cave.rotation || 0;
+    const tx = -Math.sin(rot);
+    const tz = -Math.cos(rot);
+    samples.push({
+      x: p0.x,
+      z: p0.z,
+      tx,
+      tz,
+      rx: -tz,
+      rz: tx,
+      radius: p0.radius,
+      height: p0.height,
+    });
+  } else {
+    const ctrl = pts.map((p) => new THREE.Vector3(p.x, baseFloorY, p.z));
+    const curve = new THREE.CatmullRomCurve3(ctrl, false, 'centripetal', 0.5);
+    const len = curve.getLength();
+    const numSteps = Math.max(12, Math.min(72, Math.ceil(len / 1.4)));
+    const cumDists: number[] = [0];
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      acc += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      cumDists.push(acc);
+    }
+
+    for (let i = 0; i <= numSteps; i++) {
+      const u = i / numSteps;
+      const pos = curve.getPointAt(u);
+      const tan = curve.getTangentAt(u);
+      const tLen = Math.hypot(tan.x, tan.z) || 1;
+      const tx = tan.x / tLen;
+      const tz = tan.z / tLen;
+
+      const targetD = u * totalDist;
+      let rad = pts[pts.length - 1].radius;
+      let height = pts[pts.length - 1].height;
+      for (let k = 1; k < cumDists.length; k++) {
+        if (cumDists[k] >= targetD || k === cumDists.length - 1) {
+          const segStart = cumDists[k - 1];
+          const segLen = Math.max(0.0001, cumDists[k] - segStart);
+          const lt = Math.max(0, Math.min(1, (targetD - segStart) / segLen));
+          rad = pts[k - 1].radius + (pts[k].radius - pts[k - 1].radius) * lt;
+          height = pts[k - 1].height + (pts[k].height - pts[k - 1].height) * lt;
+          break;
+        }
+      }
+
+      samples.push({
+        x: pos.x,
+        z: pos.z,
+        tx,
+        tz,
+        rx: -tz,
+        rz: tx,
+        radius: rad,
+        height,
+      });
+    }
+  }
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let maxHeight = 4.4;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const pad = s.radius + 3.2;
+    if (s.x - pad < minX) minX = s.x - pad;
+    if (s.x + pad > maxX) maxX = s.x + pad;
+    if (s.z - pad < minZ) minZ = s.z - pad;
+    if (s.z + pad > maxZ) maxZ = s.z + pad;
+    if (s.height > maxHeight) maxHeight = s.height;
+  }
+
+  const s0 = samples[0];
+  const sLast = samples[samples.length - 1];
+  const startEndClearance =
+    sampleTerrainHeight(terrain, s0.x, s0.z) - (baseFloorY + s0.height * 0.65);
+  const lastEndClearance =
+    sampleTerrainHeight(terrain, sLast.x, sLast.z) - (baseFloorY + sLast.height * 0.65);
+
+  const built: CachedCarvedTunnelCollider = {
+    nodesRef: nodes,
+    floorElevation: cave.floorElevation,
+    scale: cave.scale,
+    rotation: cave.rotation,
+    baseFloorY,
+    maxCeilY: baseFloorY + maxHeight + 0.5,
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    samples,
+    startOpen: startEndClearance < 0.75,
+    endOpen: lastEndClearance < 0.75,
+  };
+  carvedTunnelColliderCache.set(cave, built);
+  return built;
+}
+
+function resolveCarvedTunnelCollisions(
+  caves: CaveGrotto[],
+  terrain: TerrainData,
+  x: number,
+  z: number,
+  radius: number,
+  actorY?: number
+): [number, number] {
+  let nx = x;
+  let nz = z;
+
+  for (let ci = 0; ci < caves.length; ci++) {
+    const cave = caves[ci];
+    if (!cave.tunnelNodes || cave.tunnelNodes.length === 0) continue;
+    const col = getCarvedTunnelCollider(cave, terrain);
+    if (!col) continue;
+    if (actorY !== undefined && actorY > col.maxCeilY) continue;
+    if (nx < col.minX || nx > col.maxX || nz < col.minZ || nz > col.maxZ) continue;
+
+    const samples = col.samples;
+    if (samples.length === 1) {
+      const s0 = samples[0];
+      const dx = nx - s0.x;
+      const dz = nz - s0.z;
+      const d = Math.hypot(dx, dz);
+      const walkableR = Math.max(0.35, s0.radius - radius);
+      const cos = Math.cos(col.rotation || 0);
+      const sin = Math.sin(col.rotation || 0);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      const inEntrance = col.startOpen && lz >= -0.4 && Math.abs(lx) <= walkableR;
+      if (!inEntrance && d <= s0.radius + 0.95) {
+        if (d > walkableR && d > 0.0001) {
+          nx = s0.x + (dx / d) * walkableR;
+          nz = s0.z + (dz / d) * walkableR;
+        }
+      } else if (!inEntrance && d > s0.radius + 0.95 && d < s0.radius + 1.25 + radius) {
+        if (sampleTerrainHeight(terrain, nx, nz) < col.baseFloorY + s0.height * 0.75) {
+          nx = s0.x + (dx / d) * (s0.radius + 1.25 + radius);
+          nz = s0.z + (dz / d) * (s0.radius + 1.25 + radius);
+        }
+      }
+      continue;
+    }
+
+    // Multi-segment spline tunnel projection
+    let bestD2 = Infinity;
+    let bestSegIdx = 0;
+    let bestT = 0;
+    let bestPx = samples[0].x;
+    let bestPz = samples[0].z;
+    let bestRad = samples[0].radius;
+    let bestHeight = samples[0].height;
+
+    for (let i = 0; i < samples.length - 1; i++) {
+      const a = samples[i];
+      const b = samples[i + 1];
+      const segDx = b.x - a.x;
+      const segDz = b.z - a.z;
+      const segLenSq = segDx * segDx + segDz * segDz;
+      const t =
+        segLenSq > 0.0001
+          ? Math.max(0, Math.min(1, ((nx - a.x) * segDx + (nz - a.z) * segDz) / segLenSq))
+          : 0;
+      const px = a.x + segDx * t;
+      const pz = a.z + segDz * t;
+      const d2 = (nx - px) * (nx - px) + (nz - pz) * (nz - pz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestSegIdx = i;
+        bestT = t;
+        bestPx = px;
+        bestPz = pz;
+        bestRad = a.radius + (b.radius - a.radius) * t;
+        bestHeight = a.height + (b.height - a.height) * t;
+      }
+    }
+
+    const dist = Math.sqrt(bestD2);
+    const walkableR = Math.max(0.35, bestRad - radius);
+
+    // Handle open entrance/exit portals cleanly: allow walking through mouth, clamp against portal jambs
+    let handledPortal = false;
+    if (bestSegIdx === 0 && bestT <= 0.001 && col.startOpen) {
+      const s0 = samples[0];
+      const outX = -s0.tx;
+      const outZ = -s0.tz;
+      const fwd = (nx - s0.x) * outX + (nz - s0.z) * outZ;
+      const lat = (nx - s0.x) * s0.rx + (nz - s0.z) * s0.rz;
+      if (fwd > 0.8) {
+        handledPortal = true;
+        if (fwd <= 1.35 && Math.abs(lat) >= walkableR && Math.abs(lat) <= s0.radius + 1.45) {
+          // Portal collar rock jamb outside mouth
+          if (Math.abs(lat) < s0.radius + 0.35) {
+            const clampedLat = Math.sign(lat || 1) * walkableR;
+            nx = s0.x + outX * fwd + s0.rx * clampedLat;
+            nz = s0.z + outZ * fwd + s0.rz * clampedLat;
+          } else {
+            const pushFwd = 1.35;
+            nx = s0.x + outX * pushFwd + s0.rx * lat;
+            nz = s0.z + outZ * pushFwd + s0.rz * lat;
+          }
+        }
+      } else if (fwd >= -0.45 && Math.abs(lat) <= s0.radius + 1.05) {
+        handledPortal = true;
+        if (Math.abs(lat) > walkableR) {
+          const clampedLat = Math.sign(lat || 1) * walkableR;
+          nx = s0.x + outX * fwd + s0.rx * clampedLat;
+          nz = s0.z + outZ * fwd + s0.rz * clampedLat;
+        }
+      }
+    } else if (bestSegIdx === samples.length - 2 && bestT >= 0.999 && col.endOpen) {
+      const sLast = samples[samples.length - 1];
+      const outX = sLast.tx;
+      const outZ = sLast.tz;
+      const fwd = (nx - sLast.x) * outX + (nz - sLast.z) * outZ;
+      const lat = (nx - sLast.x) * sLast.rx + (nz - sLast.z) * sLast.rz;
+      if (fwd > 0.8) {
+        handledPortal = true;
+        if (fwd <= 1.35 && Math.abs(lat) >= walkableR && Math.abs(lat) <= sLast.radius + 1.45) {
+          if (Math.abs(lat) < sLast.radius + 0.35) {
+            const clampedLat = Math.sign(lat || 1) * walkableR;
+            nx = sLast.x + outX * fwd + sLast.rx * clampedLat;
+            nz = sLast.z + outZ * fwd + sLast.rz * clampedLat;
+          } else {
+            const pushFwd = 1.35;
+            nx = sLast.x + outX * pushFwd + sLast.rx * lat;
+            nz = sLast.z + outZ * pushFwd + sLast.rz * lat;
+          }
+        }
+      } else if (fwd >= -0.45 && Math.abs(lat) <= sLast.radius + 1.05) {
+        handledPortal = true;
+        if (Math.abs(lat) > walkableR) {
+          const clampedLat = Math.sign(lat || 1) * walkableR;
+          nx = sLast.x + outX * fwd + sLast.rx * clampedLat;
+          nz = sLast.z + outZ * fwd + sLast.rz * clampedLat;
+        }
+      }
+    }
+
+    if (handledPortal) continue;
+
+    // Inside tunnel cavity or hitting solid curved rock walls / capped dead-end
+    if (dist <= bestRad + 0.95) {
+      if (dist > walkableR && dist > 0.0001) {
+        const dx = (nx - bestPx) / dist;
+        const dz = (nz - bestPz) / dist;
+        nx = bestPx + dx * walkableR;
+        nz = bestPz + dz * walkableR;
+      }
+    } else if (dist > bestRad + 0.95 && dist < bestRad + 1.25 + radius) {
+      // Exterior rock wall collider when tunnel shell protrudes out of hillside
+      if (sampleTerrainHeight(terrain, nx, nz) < col.baseFloorY + bestHeight * 0.75 && dist > 0.0001) {
+        const dx = (nx - bestPx) / dist;
+        const dz = (nz - bestPz) / dist;
+        const outR = bestRad + 1.25 + radius;
+        nx = bestPx + dx * outR;
+        nz = bestPz + dz * outR;
+      }
+    }
+  }
+
+  return [nx, nz];
+}
+
 export function resolveHorizontalCollision(
   level: GameLevel,
   x: number,
@@ -754,48 +1125,67 @@ export function resolveHorizontalCollision(
       }
     }
 
-    // Multi-room MountainCave interior & entrance pillar collision (only when terrain actually contains the main MountainCave)
+    // Multi-room MountainCave interior & entrance pillar collision (with >=2.20m doorway overlaps & height awareness)
     if (terrainHasMainMountainCave(level.terrain)) {
-      const local = toMountainCaveLocal(nx, nz);
-      let { lx, lz } = local;
-      if (lz <= 2.4 && lz >= -MountainCave.depth - 2.4 && Math.abs(lx) <= 13.4) {
-        if (lz > -1.35 && lz < 1.55) {
-          // Entrance arch flanking stone pillars
-          const minOpenX = MountainCave.mouthHalfWidth - radius * 0.6;
-          const outerPillarX = 6.6;
-          if (Math.abs(lx) > minOpenX && Math.abs(lx) < outerPillarX) {
-            if (Math.abs(lx) < (minOpenX + outerPillarX) * 0.5) {
-              lx = Math.sign(lx || 1) * minOpenX;
-            } else {
-              lx = Math.sign(lx || 1) * outerPillarX;
+      const caveCeilLimit = MountainCave.floorY + MountainCave.ceilingHeight + 0.5;
+      if (context?.actorY === undefined || context.actorY <= caveCeilLimit) {
+        const local = toMountainCaveLocal(nx, nz);
+        let { lx, lz } = local;
+        if (lz <= 2.4 && lz >= -MountainCave.depth - 2.0 && Math.abs(lx) <= 13.8) {
+          if (lz > -1.35 && lz < 1.55) {
+            // Entrance arch flanking stone pillars
+            const minOpenX = Math.max(0.5, MountainCave.mouthHalfWidth - radius * 0.55);
+            const outerPillarX = 9.9;
+            if (Math.abs(lx) > minOpenX && Math.abs(lx) < outerPillarX) {
+              if (Math.abs(lx) < 4.6) {
+                lx = Math.sign(lx || 1) * minOpenX;
+              } else if (lz > 0.6) {
+                lz = 1.55;
+              } else {
+                lx = Math.sign(lx || 1) * outerPillarX;
+              }
+            }
+          } else if (lz <= -1.35) {
+            const nearWalkableInterior = isLocalInsideMountainCave(lx, lz, 0.35);
+            if (nearWalkableInterior && !isLocalInsideMountainCave(lx, lz, -radius)) {
+              // Project cleanly onto the nearest shrunk walkable room (2.20m+ doorway overlaps prevent dead-zones)
+              let bestX = lx;
+              let bestZ = lz;
+              let bestD2 = Infinity;
+              for (let i = 0; i < MOUNTAIN_CAVE_ROOMS.length; i++) {
+                const r = MOUNTAIN_CAVE_ROOMS[i];
+                const cx = Math.max(r.xMin + radius, Math.min(r.xMax - radius, lx));
+                const cz = Math.max(r.zMin + radius, Math.min(r.zMax - radius, lz));
+                const d2 = (cx - lx) * (cx - lx) + (cz - lz) * (cz - lz);
+                if (d2 < bestD2) {
+                  bestD2 = d2;
+                  bestX = cx;
+                  bestZ = cz;
+                }
+              }
+              if (bestD2 < 9.5) {
+                lx = bestX;
+                lz = bestZ;
+              }
             }
           }
-        } else if (lz <= -1.35 && !isLocalInsideMountainCave(lx, lz, -radius)) {
-          // Project cleanly onto the nearest interior wall of the union of cave rooms
-          let bestX = lx;
-          let bestZ = lz;
-          let bestD2 = Infinity;
-          for (let i = 0; i < MOUNTAIN_CAVE_ROOMS.length; i++) {
-            const r = MOUNTAIN_CAVE_ROOMS[i];
-            const cx = Math.max(r.xMin + radius, Math.min(r.xMax - radius, lx));
-            const cz = Math.max(r.zMin + radius, Math.min(r.zMax - radius, lz));
-            const d2 = (cx - lx) * (cx - lx) + (cz - lz) * (cz - lz);
-            if (d2 < bestD2) {
-              bestD2 = d2;
-              bestX = cx;
-              bestZ = cz;
-            }
-          }
-          // Only clamp if within cave bounding envelope (never pull actors outside mountain rock if they walked behind outside slope)
-          if (bestD2 < 9.5) {
-            lx = bestX;
-            lz = bestZ;
-          }
+          const [wx, wz] = fromMountainCaveLocal(lx, lz);
+          nx = wx;
+          nz = wz;
         }
-        const [wx, wz] = fromMountainCaveLocal(lx, lz);
-        nx = wx;
-        nz = wz;
       }
+    }
+
+    // Continuous spline-tunnel wall, dead-end cap & open-portal jamb collision for carved caves
+    if (level.terrain?.caves && level.terrain.caves.length > 0) {
+      [nx, nz] = resolveCarvedTunnelCollisions(
+        level.terrain.caves,
+        level.terrain,
+        nx,
+        nz,
+        radius,
+        context?.actorY
+      );
     }
 
     return resolveGridObstacles(obstacleGrid, nx, nz, radius, context);

@@ -513,16 +513,28 @@ export function buildCarvedCaveTunnelGeometry(
     });
   }
 
-  // 1. Sculpted Organic Rock Tunnel Shell + Dead-end Caps (when buried inside mountain)
+  // 1. Sculpted Organic Rock Tunnel Shell + Grounded Base Skirt + Open-Portal Collars + Dead-end Caps
   const wPos: number[] = [];
   const wUv: number[] = [];
   const wCol: number[] = [];
   const wIdx: number[] = [];
 
+  // Ring layout: [0] = right ground-skirt anchor, [1..rockArchSegs+1] = arch, [rockArchSegs+2] = left ground-skirt anchor
+  const wStride = rockArchSegs + 3;
   for (let i = 0; i <= numSteps; i++) {
     const f = sampledFrames[i];
     const u = i / numSteps;
     const distAlong = u * totalLength;
+
+    // Right ground-skirt vertex anchored deep into mountain slope (-1.35m below floor, flared +0.55m outward)
+    wPos.push(
+      f.x + f.rx * (f.radius + 0.55),
+      f.y - 1.35,
+      f.z + f.rz * (f.radius + 0.55)
+    );
+    wUv.push(distAlong * 0.2, -0.35);
+    wCol.push(0.45, 0.47, 0.5);
+
     for (let a = 0; a <= rockArchSegs; a++) {
       const v = a / rockArchSegs;
       const theta = v * Math.PI;
@@ -559,11 +571,19 @@ export function buildCarvedCaveTunnelGeometry(
         floorAo * rockVar * (1 - mossTint * 0.3)
       );
     }
+
+    // Left ground-skirt vertex anchored deep into mountain slope
+    wPos.push(
+      f.x - f.rx * (f.radius + 0.55),
+      f.y - 1.35,
+      f.z - f.rz * (f.radius + 0.55)
+    );
+    wUv.push(distAlong * 0.2, 2.75);
+    wCol.push(0.45, 0.47, 0.5);
   }
 
-  const wStride = rockArchSegs + 1;
   for (let i = 0; i < numSteps; i++) {
-    for (let a = 0; a < rockArchSegs; a++) {
+    for (let a = 0; a < wStride - 1; a++) {
       const p00 = i * wStride + a;
       const p01 = p00 + 1;
       const p10 = (i + 1) * wStride + a;
@@ -572,13 +592,67 @@ export function buildCarvedCaveTunnelGeometry(
     }
   }
 
-  // Add sculpted rocky end-cap ONLY when the tunnel end stays buried inside the mountain!
-  // (When it breaks near/outside the mountain skin, leave the portal cleanly open!)
+  // Sculpted portal collar arch at open mouths to seal gaps between the curved tube and 2m mountain slope triangles
+  const appendPortalCollar = (frameIdx: number, outwardSign: 1 | -1) => {
+    const f = sampledFrames[frameIdx];
+    const collarSlices = 3; // inner lip -> forward crest -> deep hillside embed
+    const baseVertex = wPos.length / 3;
+    const archVerts = rockArchSegs + 1;
+    for (let s = 0; s < collarSlices; s++) {
+      const forwardDist = s === 0 ? -0.35 : s === 1 ? 0.85 : 1.35;
+      const radialAdd = s === 0 ? 0.0 : s === 1 ? 1.05 : 1.85;
+      const heightAdd = s === 0 ? 0.0 : s === 1 ? 1.15 : 1.45;
+      const footSink = s === 0 ? 0.14 : 1.45;
+      for (let a = 0; a < archVerts; a++) {
+        const v = a / rockArchSegs;
+        const theta = v * Math.PI;
+        const lat = Math.cos(theta);
+        const vert = Math.sin(theta);
+        const crag =
+          s === 0
+            ? 0
+            : Math.sin((f.x + lat * 2.1) * 1.15 + s * 1.7) *
+              Math.cos((f.z + vert * 1.9) * 1.05) *
+              0.32;
+        const rxOff = lat * (f.radius + radialAdd + crag * 0.65);
+        const vy =
+          vert < 0.05 && s > 0
+            ? f.y - footSink
+            : f.y - 0.14 + Math.pow(vert, 0.84) * (f.height + heightAdd + 0.14 + crag * 0.45);
+        const fwd = outwardSign * (forwardDist + (s === 1 ? crag * 0.35 : 0));
+        const vx = f.x + f.rx * rxOff + f.tx * fwd;
+        const vz = f.z + f.rz * rxOff + f.tz * fwd;
+        wPos.push(vx, vy, vz);
+        wUv.push(s * 0.85, v * 2.4);
+        const ao = s === 0 ? 0.68 : 0.62 + 0.32 * vert;
+        wCol.push(ao * 0.94, ao * 0.98, ao);
+      }
+    }
+    for (let s = 0; s < collarSlices - 1; s++) {
+      for (let a = 0; a < rockArchSegs; a++) {
+        const p00 = baseVertex + s * archVerts + a;
+        const p01 = p00 + 1;
+        const p10 = baseVertex + (s + 1) * archVerts + a;
+        const p11 = p10 + 1;
+        if (outwardSign > 0) {
+          wIdx.push(p00, p01, p10, p01, p11, p10);
+        } else {
+          wIdx.push(p00, p10, p01, p01, p10, p11);
+        }
+      }
+    }
+  };
+
+  // Add sculpted rocky end-cap when buried inside the mountain, or a flared rock portal collar when open!
   const appendRockEndCap = (frameIdx: number, outwardSign: 1 | -1) => {
     const f = sampledFrames[frameIdx];
     const endClearance = f.roofY - (f.y + f.height * 0.65);
-    if (endClearance < 0.75) return; // open portal!
+    if (endClearance < 0.75) {
+      appendPortalCollar(frameIdx, outwardSign);
+      return;
+    }
     const capRings = 4;
+    const capStride = rockArchSegs + 1;
     const baseVertex = wPos.length / 3;
     for (let r = 0; r <= capRings; r++) {
       const t = r / capRings; // 0 = rim, 1 = back wall center
@@ -604,9 +678,9 @@ export function buildCarvedCaveTunnelGeometry(
     }
     for (let r = 0; r < capRings; r++) {
       for (let a = 0; a < rockArchSegs; a++) {
-        const p00 = baseVertex + r * wStride + a;
+        const p00 = baseVertex + r * capStride + a;
         const p01 = p00 + 1;
-        const p10 = baseVertex + (r + 1) * wStride + a;
+        const p10 = baseVertex + (r + 1) * capStride + a;
         const p11 = p10 + 1;
         if (outwardSign > 0) {
           wIdx.push(p00, p10, p01, p01, p10, p11);
@@ -616,8 +690,6 @@ export function buildCarvedCaveTunnelGeometry(
       }
     }
   };
-  // Never cap the entrance portal at index 0 unless it's buried deep without an opening;
-  // cap the deep interior end cleanly so the cavern terminates in natural solid rock!
   appendRockEndCap(0, -1);
   appendRockEndCap(sampledFrames.length - 1, 1);
 

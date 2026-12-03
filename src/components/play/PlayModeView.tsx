@@ -178,6 +178,7 @@ import {
   MountainCave,
   PlatformMotion,
   resolveHorizontalCollision,
+  sampleCaveBoundsAt,
   sampleFrozenWaterIceSurfaceY,
   sampleLevelHeight,
   sampleSideScrollerSurfaceAtY,
@@ -7251,8 +7252,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             return { y, onRamp, nearLip };
           };
 
-          const sampleGroundOrFrozenIceY = (sx: number, sz: number): number => {
-            const baseH = sampleLevelHeight(activeLevel, sx, sz);
+          const sampleGroundOrFrozenIceY = (sx: number, sz: number, actorY?: number): number => {
+            const baseH = sampleLevelHeight(activeLevel, sx, sz, actorY);
             if (activeLevel.weather !== 'snow') return baseH;
             const iceH = sampleFrozenWaterIceSurfaceY(
               activeLevel,
@@ -7264,7 +7265,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           };
 
           // Movement & Vehicle Physics Branch
-          let floorY = sampleGroundOrFrozenIceY(heroX, heroZ);
+          let floorY = sampleGroundOrFrozenIceY(heroX, heroZ, heroY);
           let mag = 0;
           let isRunning = false;
           let moveX = 0;
@@ -7896,11 +7897,11 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 }
               }
             }
-            if (!climbCandidate && env === 'openWorld') {
+            if (!climbCandidate && env === 'openWorld' && !isInsideAnyCave(activeLevel.terrain, heroX, heroZ, heroY)) {
               const fwdX = Math.sin(heroYaw);
               const fwdZ = Math.cos(heroYaw);
-              const curH = sampleLevelHeight(activeLevel, heroX, heroZ);
-              const aheadH = sampleLevelHeight(activeLevel, heroX + fwdX * 0.9, heroZ + fwdZ * 0.9);
+              const curH = sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
+              const aheadH = sampleLevelHeight(activeLevel, heroX + fwdX * 0.9, heroZ + fwdZ * 0.9, heroY);
               const slope = (aheadH - curH) / 0.9;
               if (slope > 0.78 && Math.max(aheadH, curH) >= 2.6) {
                 climbCandidate = {
@@ -8084,7 +8085,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             floorY =
               env === 'sideScroller'
                 ? sampleSideScrollerSurfaceAtY(activeLevel, heroX, heroZ, heroY, true)
-                : sampleLevelHeight(activeLevel, heroX, heroZ);
+                : sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
             const vertInput =
               env === 'sideScroller'
                 ? (inp.keys.has('KeyW') || inp.keys.has('ArrowUp') ? 1 : 0) -
@@ -8181,14 +8182,15 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               sampleLevelHeight(
                 activeLevel,
                 heroX + Math.sin(heroYaw) * 0.85,
-                heroZ + Math.cos(heroYaw) * 0.85
+                heroZ + Math.cos(heroYaw) * 0.85,
+                heroY
               ) <=
                 heroY + 0.28
             ) {
               // Cresting mountain top: step cleanly onto ledge
               heroX += Math.sin(heroYaw) * 0.72;
               heroZ += Math.cos(heroYaw) * 0.72;
-              heroY = sampleLevelHeight(activeLevel, heroX, heroZ);
+              heroY = sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
               isClimbing = false;
             } else if (vertInput > 0.1 && heroY >= climbMaxY) {
               if (climbKind === 'tree' && climbingTree && !climbingTree.chopped && climbingTree.hasFruit) {
@@ -8205,9 +8207,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               const aheadSlopeH = sampleLevelHeight(
                 activeLevel,
                 heroX + Math.sin(heroYaw) * 0.9,
-                heroZ + Math.cos(heroYaw) * 0.9
+                heroZ + Math.cos(heroYaw) * 0.9,
+                heroY
               );
-              const curSlopeH = sampleLevelHeight(activeLevel, heroX, heroZ);
+              const curSlopeH = sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
               if ((aheadSlopeH - curSlopeH) / 0.9 < 0.35 && heroY <= curSlopeH + 0.35) {
                 isClimbing = false;
               }
@@ -8299,6 +8302,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
             const fwdAxis = -THREE.MathUtils.clamp(moveZ, -1, 1);
             if (Math.abs(fwdAxis) > 0.08) {
+              collisionCtx.actorY = heroY;
               const speedScale = fwdAxis < 0 ? fwdAxis * 0.72 : fwdAxis;
               const worldDX = -Math.sin(inp.cameraYaw) * speedScale;
               const worldDZ = -Math.cos(inp.cameraYaw) * speedScale;
@@ -8580,7 +8584,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           floorY =
             env === 'sideScroller'
               ? sampleSideScrollerSurfaceAtY(activeLevel, heroX, heroZ, heroY, sideDropThrough)
-              : sampleLevelHeight(activeLevel, heroX, heroZ);
+              : sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
           let nearStairSurface = false;
           for (let bi = 0; bi < buildingBlockEntries.length; bi++) {
             const b = buildingBlockEntries[bi];
@@ -14536,6 +14540,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     const step = Math.min(dB, stepSpd * dt);
                     const nxB = rt.x + (dxB / dB) * step;
                     const nzB = rt.z + (dzB / dB) * step;
+                    collisionCtx.actorY = rt.mesh.position.y;
                     const [resBX, resBZ] = resolveHorizontalCollision(
                       activeLevel,
                       nxB,
@@ -14544,6 +14549,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                       true,
                       collisionCtx
                     );
+                    collisionCtx.actorY = undefined;
                     rt.x = resBX;
                     rt.z = resBZ;
                     rt.mesh.rotation.y = Math.atan2(dxB, dzB);
@@ -14558,7 +14564,11 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     : buddyMoving
                     ? Math.abs(Math.sin(gameElapsed * 10 + slotIdx)) * 0.08
                     : 0;
-                  rt.mesh.position.set(rt.x, sampleLevelHeight(activeLevel, rt.x, rt.z) + hopY, rt.z);
+                  rt.mesh.position.set(
+                    rt.x,
+                    sampleLevelHeight(activeLevel, rt.x, rt.z, rt.mesh.position.y) + hopY,
+                    rt.z
+                  );
 
                   // Recruited RPG Companion Combat AI: actively attack nearby enemies with sword, arrow, or magic!
                   if (activeLevel.gameplayMode === 'rpg' && !tavernCelebrated) {
@@ -15719,6 +15729,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 }
               }
             } else if (rt.kind === 'baddie') {
+              collisionCtx.actorY = rt.mesh.position.y;
               rt.attackCooldown = Math.max(0, rt.attackCooldown - simDt);
               rt.hitFlashTimer = Math.max(0, rt.hitFlashTimer - dt);
               rt.recoilPitch = THREE.MathUtils.damp(rt.recoilPitch, 0, 9.5, dt);
@@ -17147,9 +17158,12 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 }
               }
 
-              const ry = sampleLevelHeight(activeLevel, rt.x, rt.z) + (rt.elevationY ?? 0);
-              const baseY = Math.max(-1, ry);
+              const ry =
+                sampleLevelHeight(activeLevel, rt.x, rt.z, rt.mesh.position.y) + (rt.elevationY ?? 0);
+              const inCaveNow = isInsideAnyCave(activeLevel.terrain, rt.x, rt.z, rt.mesh.position.y);
+              const baseY = inCaveNow ? ry : Math.max(-1, ry);
               rt.mesh.position.set(rt.x, baseY + rt.yOffset + rt.flightY, rt.z);
+              collisionCtx.actorY = undefined;
 
               // Dynamic key-colored overhead health bar with matching border & HP readout
               if (rt.hpBar) {
@@ -19118,8 +19132,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         }
 
         // Smoothly pull camera inside the cavern / building / dense forest and auto-switch to 'close' view
-        const heroInCave =
-          env === 'openWorld' && isInsideAnyCave(activeLevel.terrain, heroX, heroZ);
+        const heroCaveBounds =
+          env === 'openWorld'
+            ? sampleCaveBoundsAt(activeLevel.terrain, heroX, heroZ, heroY)
+            : { inside: false, floorY: 0, ceilingY: 0, isMainMountainCave: false };
+        const heroInCave = heroCaveBounds.inside;
+        const caveCeilingLimitY = heroCaveBounds.inside
+          ? heroCaveBounds.ceilingY
+          : MountainCave.floorY + MountainCave.ceilingHeight;
         if (heroInCave && !shownCaveTip && !pausedNow) {
           shownCaveTip = true;
           showToast('Entered the Mountain Cave — Close View');
@@ -19345,7 +19365,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             const rawEyeY =
               heroY + (isSleeping ? 0.55 : isSitting ? 1.18 : isSwimming ? 0.98 : 1.56) + shakeY * 0.3;
             const clampedEyeY = heroInCave
-              ? Math.min(rawEyeY, MountainCave.floorY + MountainCave.ceilingHeight - 0.55)
+              ? Math.min(rawEyeY, caveCeilingLimitY - 0.55)
               : heroInsideWalkInBuilding
               ? Math.min(rawEyeY, insideBuildingCeilingY - 0.55)
               : rawEyeY;
@@ -19408,7 +19428,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               if (heroInCave || caveCamBlend > 0.35) {
                 _targetCamPos.y = Math.min(
                   _targetCamPos.y,
-                  MountainCave.floorY + MountainCave.ceilingHeight - 0.65
+                  caveCeilingLimitY - 0.65
                 );
               }
               if (heroInsideWalkInBuilding && insideBuildingCeilingY < 900) {
@@ -19453,7 +19473,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               if (caveCamBlend > 0.35) {
                 _targetCamPos.y = Math.min(
                   _targetCamPos.y,
-                  MountainCave.floorY + MountainCave.ceilingHeight - 0.65
+                  caveCeilingLimitY - 0.65
                 );
               }
               if (heroInsideWalkInBuilding && insideBuildingCeilingY < 900) {
@@ -19495,7 +19515,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               if (caveCamBlend > 0.35) {
                 _targetCamPos.y = Math.min(
                   _targetCamPos.y,
-                  MountainCave.floorY + MountainCave.ceilingHeight - 0.65
+                  caveCeilingLimitY - 0.65
                 );
               } else {
                 _targetCamPos.y = Math.max(
@@ -19530,7 +19550,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               if (caveCamBlend > 0.35) {
                 _targetCamPos.y = Math.min(
                   _targetCamPos.y,
-                  MountainCave.floorY + MountainCave.ceilingHeight - 0.65
+                  caveCeilingLimitY - 0.65
                 );
               }
               if (heroInsideWalkInBuilding && insideBuildingCeilingY < 900) {

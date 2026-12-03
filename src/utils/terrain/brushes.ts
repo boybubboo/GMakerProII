@@ -824,8 +824,8 @@ export function commitCaveSplineStroke(
   for (const pIdx of portalIndices) {
     const pt = pts[pIdx];
     const surfH = sampleTerrainHeight(terrain, pt.x, pt.z);
-    if (surfH <= clampedFloorY + pt.height * 0.95) {
-      const portalR = Math.max(3.2, pt.radius * 1.28);
+    if (surfH <= clampedFloorY + pt.height * 1.1) {
+      const portalR = Math.max(3.4, pt.radius * 1.35);
       const minCol = Math.max(0, Math.floor(((pt.x - portalR + worldRadius) / (2 * worldRadius)) * size));
       const maxCol = Math.min(size, Math.ceil(((pt.x + portalR + worldRadius) / (2 * worldRadius)) * size));
       const minRow = Math.max(0, Math.floor(((pt.z - portalR + worldRadius) / (2 * worldRadius)) * size));
@@ -837,12 +837,12 @@ export function commitCaveSplineStroke(
           const d = Math.hypot(vx - pt.x, vz - pt.z);
           if (d > portalR) continue;
           const idx = row * width + col;
-          if (updatedHeights[idx] < clampedFloorY + 2.4) {
+          if (updatedHeights[idx] < clampedFloorY + 3.0) {
             const soft = quinticSmooth(1 - d / portalR);
-            if (d < portalR * 0.62) {
+            if (d < portalR * 0.7) {
               const targetH = Math.max(IslandTerrain.waterLevel + 0.45, clampedFloorY - 0.08);
               updatedHeights[idx] =
-                updatedHeights[idx] + (targetH - updatedHeights[idx]) * soft * Math.min(1, 0.72 * strength);
+                updatedHeights[idx] + (targetH - updatedHeights[idx]) * soft * Math.min(1, 0.82 * strength);
               updatedLayers[idx] = 2; // rock threshold
             } else {
               updatedLayers[idx] = 4; // mossy cave entrance rim

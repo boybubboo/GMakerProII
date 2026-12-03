@@ -268,16 +268,17 @@ export interface IslandHill {
   height: number;
 }
 
-// Multi-room hollow mountain cave ("The Cursed Caves") carved deep into the western mountain crag
+// Multi-room hollow mountain cave ("Shadowrock Cavern") with stepped side grottos & subterranean level
 export const MountainCave = {
   x: -80,
   z: 67,
   yaw: -0.34, // entrance faces south-southwest directly toward hero's forest trail
   floorY: 1.55,
+  subFloorY: -0.95, // dry stone floor 0.70m above waterLevel (-1.65)
   mouthHalfWidth: 2.65,
-  chamberHalfWidth: 12.2,
-  depth: 34.0, // deep multi-room tunnel & cavern complex extending from local z = 0 to -34.0
-  ceilingHeight: 5.05,
+  chamberHalfWidth: 12.6,
+  depth: 37.5, // extends through upper rooms, 12-step stairwell & subterranean halls
+  ceilingHeight: 5.35,
 };
 
 export function toMountainCaveLocal(x: number, z: number): { lx: number; lz: number } {
@@ -300,24 +301,184 @@ export function fromMountainCaveLocal(lx: number, lz: number): [number, number] 
   ];
 }
 
-// Connected walkable rectangles defining the multi-room cave layout in cave-local (lx, lz)
-export const MOUNTAIN_CAVE_ROOMS: ReadonlyArray<{
+export interface MountainCaveRoomSpec {
+  id: string;
+  name: string;
   xMin: number;
   xMax: number;
   zMin: number;
   zMax: number;
-}> = [
-  // 1. Entry Corridor
-  { xMin: -2.85, xMax: 2.85, zMin: -8.2, zMax: 1.5 },
-  // 2. Central Torchlit Cavern Hub
-  { xMin: -6.0, xMax: 6.0, zMin: -19.2, zMax: -7.0 },
-  // 3. West Crystal Grotto Turnoff
-  { xMin: -11.8, xMax: -4.8, zMin: -18.2, zMax: -10.2 },
-  // 4. East Underground Spring & Vault Turnoff
-  { xMin: 4.8, xMax: 11.6, zMin: -19.0, zMax: -11.0 },
-  // 5. Deep Sanctum Boss Alcove
-  { xMin: -5.4, xMax: 5.4, zMin: -33.4, zMax: -18.0 },
+  floorY: number;
+  ceilingY: number;
+  rampAxis?: 'x' | 'z';
+  rampFrom?: number;
+  rampTo?: number;
+  rampStartY?: number;
+}
+
+// Connected walkable rectangles defining the multi-room & subterranean cave layout in cave-local (lx, lz).
+// All adjacent doorways overlap by >= 2.20m so actor collision (radius ~0.62m) never hits a doorway dead-zone.
+export const MOUNTAIN_CAVE_ROOMS: ReadonlyArray<MountainCaveRoomSpec> = [
+  // 0. Entry Corridor
+  {
+    id: 'entry',
+    name: 'Entry Corridor',
+    xMin: -2.85,
+    xMax: 2.85,
+    zMin: -9.4,
+    zMax: 2.2,
+    floorY: 1.55,
+    ceilingY: 6.9,
+  },
+  // 1. Central Torchlit Cavern Hub (overlaps Entry by 2.80m)
+  {
+    id: 'hub',
+    name: 'Central Torchlit Hub',
+    xMin: -6.4,
+    xMax: 6.4,
+    zMin: -19.8,
+    zMax: -6.6,
+    floorY: 1.55,
+    ceilingY: 7.2,
+  },
+  // 2. West Crystal Grotto (overlaps Hub by 2.20m; rises up 4 stone steps to 2.35m crystal terrace)
+  {
+    id: 'westCrystal',
+    name: 'West Crystal Terrace',
+    xMin: -12.4,
+    xMax: -4.2,
+    zMin: -18.4,
+    zMax: -9.8,
+    floorY: 2.35,
+    ceilingY: 7.35,
+    rampAxis: 'x',
+    rampFrom: -6.4,
+    rampTo: -9.0,
+    rampStartY: 1.55,
+  },
+  // 3. East Underground Spring Vault (overlaps Hub by 2.20m; steps down 3 stone steps to 1.15m spring basin)
+  {
+    id: 'eastSpring',
+    name: 'East Spring Vault',
+    xMin: 4.2,
+    xMax: 12.2,
+    zMin: -18.8,
+    zMax: -10.2,
+    floorY: 1.15,
+    ceilingY: 7.1,
+    rampAxis: 'x',
+    rampFrom: 6.4,
+    rampTo: 8.8,
+    rampStartY: 1.55,
+  },
+  // 4. Grand Subterranean Descent Stairwell (overlaps Hub by 2.40m; descends 12 steps from 1.55m to -0.95m)
+  {
+    id: 'stairwell',
+    name: 'Subterranean Stairwell',
+    xMin: -3.6,
+    xMax: 3.6,
+    zMin: -27.2,
+    zMax: -17.4,
+    floorY: -0.95,
+    ceilingY: 7.1,
+    rampAxis: 'z',
+    rampFrom: -19.8,
+    rampTo: -24.6,
+    rampStartY: 1.55,
+  },
+  // 5. Lower Subterranean Abyssal Hall (overlaps Stairwell by 2.60m)
+  {
+    id: 'abyssalHall',
+    name: 'Abyssal Subterranean Hall',
+    xMin: -7.4,
+    xMax: 7.4,
+    zMin: -36.4,
+    zMax: -24.6,
+    floorY: -0.95,
+    ceilingY: 7.05,
+  },
+  // 6. Subterranean West Bone Crypt (overlaps Abyssal Hall by 2.20m)
+  {
+    id: 'westCrypt',
+    name: 'Subterranean Bone Crypt',
+    xMin: -12.6,
+    xMax: -5.2,
+    zMin: -35.0,
+    zMax: -26.4,
+    floorY: -0.95,
+    ceilingY: 6.9,
+  },
+  // 7. Subterranean East Sunken Pool (overlaps Abyssal Hall by 2.20m)
+  {
+    id: 'eastPool',
+    name: 'Subterranean Sunken Pool',
+    xMin: 5.2,
+    xMax: 12.6,
+    zMin: -35.0,
+    zMax: -26.4,
+    floorY: -0.95,
+    ceilingY: 6.9,
+  },
 ];
+
+function evaluateMountainCaveRoomFloor(r: MountainCaveRoomSpec, lx: number, lz: number): number {
+  if (!r.rampAxis || r.rampFrom === undefined || r.rampTo === undefined || r.rampStartY === undefined) {
+    return r.floorY;
+  }
+  const coord = r.rampAxis === 'x' ? lx : lz;
+  const span = r.rampTo - r.rampFrom;
+  if (Math.abs(span) < 0.001) return r.floorY;
+  const t = Math.max(0, Math.min(1, (coord - r.rampFrom) / span));
+  return r.rampStartY + (r.floorY - r.rampStartY) * t;
+}
+
+export function sampleMountainCaveLocalSurface(
+  lx: number,
+  lz: number,
+  pad = 0.25
+): { inside: boolean; floorY: number; ceilingY: number } {
+  let bestDist = Infinity;
+  let bestFloorY = MountainCave.floorY;
+  let bestCeilY = MountainCave.floorY + MountainCave.ceilingHeight;
+  let anyInside = false;
+
+  for (let i = 0; i < MOUNTAIN_CAVE_ROOMS.length; i++) {
+    const r = MOUNTAIN_CAVE_ROOMS[i];
+    const inRect =
+      lx >= r.xMin - pad &&
+      lx <= r.xMax + pad &&
+      lz >= r.zMin - pad &&
+      lz <= r.zMax + pad;
+    if (inRect) {
+      const f = evaluateMountainCaveRoomFloor(r, lx, lz);
+      if (!anyInside || r.rampAxis) {
+        bestFloorY = f;
+        bestCeilY = r.ceilingY;
+      }
+      anyInside = true;
+      // Stepped/ramp rooms own their exact sloped transitions cleanly
+      if (r.rampAxis) {
+        const coord = r.rampAxis === 'x' ? lx : lz;
+        const pastStart =
+          r.rampTo! < r.rampFrom! ? coord <= r.rampFrom! : coord >= r.rampFrom!;
+        if (pastStart) {
+          return { inside: true, floorY: f, ceilingY: r.ceilingY };
+        }
+      }
+    } else if (!anyInside) {
+      const dx = Math.max(0, r.xMin - lx, lx - r.xMax);
+      const dz = Math.max(0, r.zMin - lz, lz - r.zMax);
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDist) {
+        bestDist = d2;
+        bestFloorY = evaluateMountainCaveRoomFloor(r, lx, lz);
+        bestCeilY = r.ceilingY;
+      }
+    }
+  }
+
+  return { inside: anyInside, floorY: bestFloorY, ceilingY: bestCeilY };
+}
 
 export function isLocalInsideMountainCave(lx: number, lz: number, pad = 0): boolean {
   for (let i = 0; i < MOUNTAIN_CAVE_ROOMS.length; i++) {
@@ -397,9 +558,49 @@ export function isInsideCarvedCave(
   return { inside: false, floorY: 0, ceilingY: 0 };
 }
 
-export function isInsideAnyCave(terrain: TerrainData | undefined | null, x: number, z: number): boolean {
-  if (terrainHasMainMountainCave(terrain) && isInsideMountainCave(x, z)) return true;
-  return isInsideCarvedCave(terrain, x, z, 0.15).inside;
+export function sampleCaveBoundsAt(
+  terrain: TerrainData | undefined | null,
+  x: number,
+  z: number,
+  actorY?: number
+): { inside: boolean; floorY: number; ceilingY: number; isMainMountainCave: boolean; caveId?: string } {
+  if (terrainHasMainMountainCave(terrain)) {
+    const { lx, lz } = toMountainCaveLocal(x, z);
+    const surf = sampleMountainCaveLocalSurface(lx, lz, 0.25);
+    if (surf.inside && (actorY === undefined || actorY <= surf.ceilingY - 0.15)) {
+      return {
+        inside: true,
+        floorY: surf.floorY,
+        ceilingY: surf.ceilingY,
+        isMainMountainCave: true,
+      };
+    }
+  }
+  const carved = isInsideCarvedCave(terrain, x, z, 0.2);
+  if (carved.inside && (actorY === undefined || actorY <= carved.ceilingY - 0.15)) {
+    return {
+      inside: true,
+      floorY: carved.floorY,
+      ceilingY: carved.ceilingY,
+      isMainMountainCave: false,
+      caveId: carved.caveId,
+    };
+  }
+  return {
+    inside: false,
+    floorY: 0,
+    ceilingY: 0,
+    isMainMountainCave: false,
+  };
+}
+
+export function isInsideAnyCave(
+  terrain: TerrainData | undefined | null,
+  x: number,
+  z: number,
+  actorY?: number
+): boolean {
+  return sampleCaveBoundsAt(terrain, x, z, actorY).inside;
 }
 
 export function isNearMountainCaveEntrance(x: number, z: number): boolean {
@@ -509,22 +710,31 @@ export const IslandTerrain = {
       }
     }
 
-    // Carve level walkable approach & cavern floor at MountainCave base (3D vaulted mountain rock roof spans overhead)
+    // Carve level walkable approach & stepped/subterranean cavern floor matching the exact room union
+    // so mountain shoulders hug the Entry Corridor tightly without leaving perimeter gaps.
     const { lx, lz } = toMountainCaveLocal(x, z);
-    if (lz >= -MountainCave.depth - 5.5 && lz <= 10.5 && Math.abs(lx) <= MountainCave.chamberHalfWidth + 7.5) {
-      // Interior chamber footprint + gentle entrance apron
-      const insideX = Math.max(0, Math.abs(lx) - (MountainCave.chamberHalfWidth + 0.8));
-      const insideZ =
-        lz > 1.8
-          ? lz - 1.8
-          : lz < -MountainCave.depth - 0.6
-          ? -MountainCave.depth - 0.6 - lz
-          : 0;
-      const edgeDist = Math.hypot(insideX, insideZ);
-      const blendSpan = lz > 1.8 ? 8.2 : 4.8;
-      if (edgeDist < blendSpan) {
-        const smooth = quinticSmooth(edgeDist / blendSpan);
-        result = MountainCave.floorY * (1 - smooth) + result * smooth;
+    if (lz >= -MountainCave.depth - 6.0 && lz <= 10.5 && Math.abs(lx) <= MountainCave.chamberHalfWidth + 6.5) {
+      let minEdgeDist = Infinity;
+      const roomPad = 0.85;
+      for (let i = 0; i < MOUNTAIN_CAVE_ROOMS.length; i++) {
+        const r = MOUNTAIN_CAVE_ROOMS[i];
+        const dx = Math.max(0, r.xMin - roomPad - lx, lx - (r.xMax + roomPad));
+        const dz = Math.max(0, r.zMin - roomPad - lz, lz - (r.zMax + roomPad));
+        const d = Math.hypot(dx, dz);
+        if (d < minEdgeDist) minEdgeDist = d;
+      }
+      // Narrow mouth approach apron out in front of the entrance arch
+      const apronDx = Math.max(0, Math.abs(lx) - 3.15);
+      const apronDz = Math.max(0, 0.0 - lz, lz - 2.6);
+      minEdgeDist = Math.min(minEdgeDist, Math.hypot(apronDx, apronDz));
+
+      const blendSpan = lz > 1.8 && Math.abs(lx) < 5.2 ? 7.6 : 4.2;
+      if (minEdgeDist < blendSpan) {
+        const localSurf = sampleMountainCaveLocalSurface(lx, lz, 0.9);
+        // Depress terrain slightly below cave floor slabs (-0.18m) so terrain triangles never poke through steps or subterranean floor
+        const targetCaveGround = Math.min(MountainCave.floorY, localSurf.floorY) - 0.16;
+        const smooth = quinticSmooth(minEdgeDist / blendSpan);
+        result = targetCaveGround * (1 - smooth) + result * smooth;
       }
     }
 
@@ -1804,9 +2014,9 @@ export function applyMountainCaveToTerrain(terrain: TerrainData): TerrainData {
       const idx = row * width + col;
       const { lx, lz } = toMountainCaveLocal(vx, vz);
 
-      // Enhance mountain silhouette behind the deep cave complex and carve flat multi-room floors
+      // Enhance mountain silhouette behind the deep cave complex and carve flat/stepped multi-room & subterranean floors
       const mtnDist = Math.hypot((vx + 74) / 36, (vz - 49) / 32);
-      const inCaveZone = isLocalInsideMountainCave(lx, lz, 3.2) || (lz >= -3 && lz <= 10.5 && Math.abs(lx) <= 6.8);
+      const inCaveZone = isLocalInsideMountainCave(lx, lz, 4.5) || (lz >= -4 && lz <= 10.5 && Math.abs(lx) <= 7.2);
 
       if (mtnDist < 1.05 || inCaveZone) {
         nextHeights[idx] = Math.round(IslandTerrain.heightAt(vx, vz) * 1000) / 1000;
@@ -1826,7 +2036,11 @@ export function applyMountainCaveToTerrain(terrain: TerrainData): TerrainData {
     (c) => Math.hypot(c.x - MountainCave.x, c.z - MountainCave.z) < 6
   );
   const nextCaves = hasMountainCave
-    ? existingCaves
+    ? existingCaves.map((c) =>
+        Math.hypot(c.x - MountainCave.x, c.z - MountainCave.z) < 6
+          ? { ...c, hasSpring: true }
+          : c
+      )
     : [
         {
           id: uid(),
@@ -1834,6 +2048,7 @@ export function applyMountainCaveToTerrain(terrain: TerrainData): TerrainData {
           z: MountainCave.z,
           rotation: MountainCave.yaw,
           scale: 1.0,
+          hasSpring: true,
         },
         ...existingCaves.filter((c) => Math.hypot(c.x + 74, c.z - 48) > 12),
       ];
@@ -1906,7 +2121,7 @@ export function createInitialTerrain(): TerrainData {
           scale: 1.0,
           crystalDensity: 0.45,
           crystalColor: '#38BDF8',
-          hasSpring: false,
+          hasSpring: true,
         },
         0
       ),
@@ -1956,25 +2171,33 @@ export function ensureUpgradedTerrain(terrain: TerrainData | undefined): Terrain
     terrain.heights.length === (terrain.size + 1) * (terrain.size + 1) &&
     (terrain.freeformWorld || hasForestEcosystem)
   ) {
+    let upgraded = terrain;
     if (
-      terrain.mountainConfig &&
-      terrain.proceduralConfig &&
-      terrain.waterBodies &&
-      terrain.dirtAndRoadConfig &&
-      terrain.roads &&
-      terrain.caves?.every((c) => Boolean(c.name))
+      !terrain.mountainConfig ||
+      !terrain.proceduralConfig ||
+      !terrain.waterBodies ||
+      !terrain.dirtAndRoadConfig ||
+      !terrain.roads ||
+      !terrain.caves?.every((c) => Boolean(c.name))
     ) {
-      return terrain;
+      upgraded = {
+        ...terrain,
+        mountainConfig: terrain.mountainConfig ?? createDefaultMountainConfig(),
+        proceduralConfig: normalizeProceduralConfig(terrain.proceduralConfig),
+        waterBodies: terrain.waterBodies ?? createDefaultWaterBodies(),
+        dirtAndRoadConfig: terrain.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig(),
+        roads: terrain.roads ?? [],
+        caves: (terrain.caves ?? []).map((c, idx) => normalizeCaveGrotto(c, idx)),
+      };
     }
-    return {
-      ...terrain,
-      mountainConfig: terrain.mountainConfig ?? createDefaultMountainConfig(),
-      proceduralConfig: normalizeProceduralConfig(terrain.proceduralConfig),
-      waterBodies: terrain.waterBodies ?? createDefaultWaterBodies(),
-      dirtAndRoadConfig: terrain.dirtAndRoadConfig ?? createDefaultDirtAndRoadConfig(),
-      roads: terrain.roads ?? [],
-      caves: (terrain.caves ?? []).map((c, idx) => normalizeCaveGrotto(c, idx)),
-    };
+    // Upgrade legacy flat MountainCave heights to the contoured mouth & subterranean pit once
+    if (!upgraded.freeformWorld && terrainHasMainMountainCave(upgraded)) {
+      const [subX, subZ] = fromMountainCaveLocal(0, -30);
+      if (sampleTerrainHeight(upgraded, subX, subZ) > 0.25) {
+        upgraded = applyMountainCaveToTerrain(upgraded);
+      }
+    }
+    return upgraded;
   }
   // Automatically upgrade legacy or older-grid islands to the 5x forest/river/trail island
   const prevScale = terrain.size < 96 ? 64 : IslandTerrain.radius;
@@ -2210,7 +2433,7 @@ function getCachedLevelHeightSurfaces(level: GameLevel): CachedHeightSurface[] {
   return surfaces;
 }
 
-export function sampleLevelHeight(level: GameLevel, x: number, z: number): number {
+export function sampleLevelHeight(level: GameLevel, x: number, z: number, actorY?: number): number {
   const env = getEnvironmentType(level);
   if (env === 'dungeon') {
     const poolDist = Math.hypot(x - 4, z - 4);
@@ -2247,9 +2470,36 @@ export function sampleLevelHeight(level: GameLevel, x: number, z: number): numbe
 
   let h = sampleTerrainHeight(level.terrain, x, z);
 
-  // Lock smooth walkable cavern floor inside the MountainCave interior only when terrain has the cave
-  if (terrainHasMainMountainCave(level.terrain) && isInsideMountainCave(x, z)) {
-    h = MountainCave.floorY;
+  // Lock smooth walkable floor & steps inside MountainCave AND user-carved tunnel caves
+  const caveBounds = sampleCaveBoundsAt(level.terrain, x, z, actorY);
+  if (caveBounds.inside) {
+    h = caveBounds.floorY;
+  } else if (level.terrain?.caves && level.terrain.caves.length > 0) {
+    // Also level floor inside non-tunnel standard grottos so hillside slopes don't poke through
+    for (let ci = 0; ci < level.terrain.caves.length; ci++) {
+      const c = level.terrain.caves[ci];
+      if (c.tunnelNodes && c.tunnelNodes.length > 0) continue;
+      if (Math.hypot(c.x - MountainCave.x, c.z - MountainCave.z) < 6) continue;
+      const s = Math.max(0.35, c.scale || 1);
+      const cw = c.cavityWidth ?? 1;
+      const cd = c.cavityDepth ?? 1;
+      const eh = c.entranceHeight ?? 1;
+      const dx = x - c.x;
+      const dz = z - c.z;
+      const maxReach = Math.max(3.5, 2.5 * Math.max(cw, cd) * s);
+      if (Math.abs(dx) > maxReach || Math.abs(dz) > maxReach) continue;
+      const cos = Math.cos(c.rotation || 0);
+      const sin = Math.sin(c.rotation || 0);
+      const lx = dx * cos - dz * sin;
+      const lz = dx * sin + dz * cos;
+      if (Math.abs(lx) <= 1.45 * cw * s && lz <= 0.25 * s && lz >= -1.75 * cd * s) {
+        const grottoY = c.floorElevation ?? sampleTerrainHeight(level.terrain, c.x, c.z);
+        if (actorY === undefined || actorY <= grottoY + 2.6 * eh * s) {
+          h = grottoY;
+          break;
+        }
+      }
+    }
   }
 
   // Check if standing on the wooden river crossing bridge (only present on non-freeform template islands)
