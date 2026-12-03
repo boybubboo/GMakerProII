@@ -832,11 +832,13 @@ export function buildHeroModel(
     new THREE.MeshStandardMaterial({ color: '#FFBA49', emissive: '#FF6B00', emissiveIntensity: 2.0, roughness: 0.2, flatShading: true })
   );
   torchFlame.position.set(0, 0.22, 0.44);
-  const torchLight = new THREE.PointLight('#FF9E44', 5.2, 14, 1.6);
-  torchLight.position.set(0, 0.26, 0.48);
+  // Keep torchLight mounted on forearmR with initial intensity 0 so WebGPU LightsNode
+  // never invalidates & recompiles scene shaders when equipping a torch.
+  const torchLight = new THREE.PointLight('#FF9E44', 0, 14, 1.6);
+  torchLight.position.set(0, 0.07, 0.56);
   torch.userData.torchLight = torchLight;
-  torch.add(torchStick, torchFlame, torchLight);
-  forearmR.add(torch);
+  torch.add(torchStick, torchFlame);
+  forearmR.add(torch, torchLight);
 
   // Generic held parcel/orb for misc held items
   const heldGeneric = new THREE.Mesh(

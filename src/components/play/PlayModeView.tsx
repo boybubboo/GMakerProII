@@ -172,6 +172,7 @@ import {
   getSideScrollerConfig,
   isInsideAnyCave,
   isInsideMountainCave,
+  isNearMountainCaveEntrance,
   IslandTerrain,
   levelBoardToWorld,
   levelWorldToBoard,
@@ -185,6 +186,7 @@ import {
   sampleTerrainLayer,
   sampleTerrainWeathering,
   terrainHasMainMountainCave,
+  toMountainCaveLocal,
   type CollisionFilterContext,
   type WalkInBuildingSpec,
 } from '../../utils/terrain';
@@ -3185,8 +3187,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
       const backend = renderer.backend as { isWebGPUBackend?: boolean } | undefined;
       const pointLightCount = activeLevel.entities.filter((e) => e.kind === 'light').length;
+      const hasCaveLights = (activeLevel.terrain?.caves?.length ?? 0) > 0;
       if (backend?.isWebGPUBackend === true && !isSoftwareGl) {
-        if (!isIOS && (env === 'dungeon' || pointLightCount >= 6)) {
+        if (!isIOS && (env === 'dungeon' || pointLightCount >= 6 || hasCaveLights)) {
           renderer.lighting = new ClusteredLighting(128, 64, 16, 16);
         }
         if (activeLevel.entities.some((e) => e.meshletEnabled)) {
@@ -3861,7 +3864,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         }
 
         const [wx, wz] = levelBoardToWorld(activeLevel, ent.position);
-        const wy = sampleLevelHeight(activeLevel, wx, wz);
+        const caveSpawnBounds =
+          ent.spawnInCave && activeLevel.terrain
+            ? sampleCaveBoundsAt(activeLevel.terrain, wx, wz, -24.0)
+            : null;
+        const wy =
+          caveSpawnBounds && caveSpawnBounds.inside
+            ? caveSpawnBounds.floorY
+            : sampleLevelHeight(activeLevel, wx, wz);
         const extraY = ent.kind === 'platform' ? PlatformMotion.hover(ent.platformPreset) : 0;
         const elevY = ent.elevationY ?? 0;
         const treeRootSink =
@@ -4934,7 +4944,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             (rt.kind === 'light' && (lname.includes('torch') || lname.includes('sconce'))) ||
             (rt.kind === 'prop' && lname.includes('torch'))
           ) {
-            const ty = sampleLevelHeight(activeLevel, rt.x, rt.z) + (rt.elevationY ?? 0) + 1.1;
+            const ty = (Number.isFinite(rt.mesh.position.y) ? rt.mesh.position.y : sampleLevelHeight(activeLevel, rt.x, rt.z) + (rt.elevationY ?? 0)) + 1.1;
             worldInteract.registerEntityWallTorch(
               `ent_torch_${rt.id}`,
               rt.mesh,
@@ -6655,7 +6665,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           // Animate flickering torches (always keep PointLight.visible = true and modulate intensity to 0 so
           // Three.js WebGPU LightsNode NEVER invalidates & recompiles all scene shaders at sunset/sunrise!)
           for (const th of islandHandles.torchLights) {
-            if (outdoorNightFactor <= 0.02) {
+            if (th.light.userData?.grabbed || outdoorNightFactor <= 0.02) {
               th.light.intensity = 0;
             } else {
               th.light.intensity =
@@ -8023,7 +8033,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
 
           const waterSurfaceY = IslandTerrain.waterLevel;
-          let waterDepth = env === 'openWorld' ? waterSurfaceY - floorY : 0;
+          const heroInAnyCave =
+            env === 'openWorld' && isInsideAnyCave(activeLevel.terrain, heroX, heroZ, heroY);
+          let waterDepth = env === 'openWorld' && !heroInAnyCave ? waterSurfaceY - floorY : 0;
           if (isSleeping) {
             heroX = sleepBedX;
             heroY = sleepBedY;
@@ -8831,8 +8843,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             Math.abs(floorY - prevHeroFloorY) > 0.008;
           prevHeroFloorY = floorY;
 
-          // Water detection & Auto-Swim state transitions (wide hysteresis prevents shore chatter)
-          waterDepth = env === 'openWorld' && !onFrozenIce ? waterSurfaceY - floorY : 0;
+          // Water detection & Auto-Swim state transitions (wide hysteresis prevents shore chatter, disabled inside subterranean caves)
+          const stillInCaveNow =
+            env === 'openWorld' && isInsideAnyCave(activeLevel.terrain, heroX, heroZ, heroY);
+          waterDepth = env === 'openWorld' && !onFrozenIce && !stillInCaveNow ? waterSurfaceY - floorY : 0;
           if (canSwim && !onFrozenIce) {
             if (!isSwimming) {
               if (
@@ -9246,7 +9260,12 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
 
           // Water / Chasm respawn check when swimming is disabled or in sideScroller
-          if (env === 'openWorld' && !canSwim && heroY < waterSurfaceY - 0.35) {
+          if (
+            env === 'openWorld' &&
+            !canSwim &&
+            !isInsideAnyCave(activeLevel.terrain, heroX, heroZ, heroY) &&
+            heroY < waterSurfaceY - 0.35
+          ) {
             heroX = respawnX;
             heroZ = respawnZ;
             heroY = sampleLevelHeight(activeLevel, heroX, heroZ) + 0.5;
@@ -9261,8 +9280,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
           }
 
-          // Water ripple ring when wading or swimming in openWorld water
-          waterDepth = env === 'openWorld' ? waterSurfaceY - floorY : 0;
+          // Water ripple ring when wading or swimming in openWorld water (never below solid cavern roofs)
+          waterDepth = env === 'openWorld' && !isInsideAnyCave(activeLevel.terrain, heroX, heroZ, heroY) ? waterSurfaceY - floorY : 0;
           const inAnyWater = env === 'openWorld' && waterDepth > 0.14 && heroY <= waterSurfaceY + 0.15;
           if (inAnyWater) {
             waterRipple.visible = true;
@@ -18018,7 +18037,6 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             interactConsumed = true;
             worldInteract.grabWallTorch(nearestWallTorch);
             addItemToBag('campfire_torch', 1, true);
-            handleHoldItem('campfire_torch');
             AudioEngine.playSound('sparkle');
             showToast('Grabbed lit Wall Torch! Equipped in hand.');
           }
@@ -19140,9 +19158,19 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         const caveCeilingLimitY = heroCaveBounds.inside
           ? heroCaveBounds.ceilingY
           : MountainCave.floorY + MountainCave.ceilingHeight;
+        const caveHeadroom = heroCaveBounds.inside
+          ? Math.max(3.0, caveCeilingLimitY - heroY)
+          : 4.2;
+        const caveOpenFactor = heroCaveBounds.inside
+          ? THREE.MathUtils.clamp((caveHeadroom - 4.5) / 8.0, 0, 1)
+          : 0;
+        const cavernLookUpLift =
+          heroInCave && inp.lookPitchOffset < 0
+            ? -inp.lookPitchOffset * (2.6 + caveOpenFactor * 6.4)
+            : 0;
         if (heroInCave && !shownCaveTip && !pausedNow) {
           shownCaveTip = true;
-          showToast('Entered the Mountain Cave — Close View');
+          showToast('Entered Shadowrock Cavern — Look Up to View Vaults');
         }
         const insideInteriorOrCave = heroInsideWalkInBuilding || heroInCave;
         const wantsForestAutoClose =
@@ -19340,6 +19368,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               : camModeNow === 'close'
               ? insideBuildingBounds
                 ? 62
+                : heroInCave
+                ? Math.round(58 + caveOpenFactor * 9)
                 : 56
               : camModeNow === 'sideScroll'
               ? 42
@@ -19403,7 +19433,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 ? THREE.MathUtils.clamp(Math.min(bSpanX, bSpanZ) * 0.68, 1.55, 3.25)
                 : 4.05;
               const closeDist = heroInCave
-                ? 3.85
+                ? 4.05 + caveOpenFactor * 3.45
                 : heroInsideWalkInBuilding
                 ? compactInteriorDist
                 : 5.15;
@@ -19412,13 +19442,13 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               const compactInteriorHeight = insideBuildingBounds
                 ? THREE.MathUtils.clamp(headroom * 0.64, 1.15, 1.65)
                 : 2.15;
-              const closeHeight =
-                (heroInCave
-                  ? 1.95
-                  : heroInsideWalkInBuilding
-                  ? compactInteriorHeight
-                  : 3.05) +
-                inp.lookPitchOffset * 0.32;
+              const caveHeightPitchDelta =
+                inp.lookPitchOffset >= 0
+                  ? inp.lookPitchOffset * 0.52
+                  : inp.lookPitchOffset * (0.9 + caveOpenFactor * 0.85);
+              const closeHeight = heroInCave
+                ? 1.95 + caveOpenFactor * 0.85 + caveHeightPitchDelta
+                : (heroInsideWalkInBuilding ? compactInteriorHeight : 3.05) + inp.lookPitchOffset * 0.32;
 
               _targetCamPos.set(
                 heroX + Math.sin(inp.cameraYaw) * closeDist + shakeX,
@@ -19426,9 +19456,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 heroZ + Math.cos(inp.cameraYaw) * closeDist
               );
               if (heroInCave || caveCamBlend > 0.35) {
-                _targetCamPos.y = Math.min(
+                _targetCamPos.y = THREE.MathUtils.clamp(
                   _targetCamPos.y,
-                  caveCeilingLimitY - 0.65
+                  heroY + 0.55,
+                  caveCeilingLimitY - 0.72
                 );
               }
               if (heroInsideWalkInBuilding && insideBuildingCeilingY < 900) {
@@ -19443,19 +19474,24 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   sampleLevelHeight(activeLevel, _targetCamPos.x, _targetCamPos.z) + 1.25
                 );
               }
-              _lookTarget.set(heroX, heroY + (insideBuildingBounds ? 1.12 : 1.18), heroZ);
+              _lookTarget.set(
+                heroX,
+                heroY + (insideBuildingBounds ? 1.12 : 1.18) + cavernLookUpLift,
+                heroZ
+              );
             } else if (camModeNow === 'front') {
-              // Front View: tight, eye-level just-behind chase camera (not isometric) keeping hero right in front & always looking forward
+              // Front View: tight, eye-level just-behind chase camera keeping hero right in front & looking forward
               const openDist = THREE.MathUtils.clamp(
                 activeLevel.gameplayMode === 'rpg' ? 5.25 : Math.min(6.4, Math.max(4.4, camDist * 0.56)),
                 4.2,
                 6.8
               );
               const closeBlend = Math.max(caveCamBlend, interiorCamBlend);
-              const dist = THREE.MathUtils.lerp(openDist, 3.55, closeBlend);
+              const targetCaveChaseDist = heroInCave ? 3.85 + caveOpenFactor * 2.6 : 3.55;
+              const dist = THREE.MathUtils.lerp(openDist, targetCaveChaseDist, closeBlend);
               const camH = THREE.MathUtils.lerp(
                 2.25 + inp.lookPitchOffset * 0.45,
-                1.75 + inp.lookPitchOffset * 0.22,
+                1.75 + caveOpenFactor * 0.55 + inp.lookPitchOffset * (heroInCave ? 0.45 : 0.22),
                 closeBlend
               );
               const desiredCamYaw = heroYaw + inp.lookYawOffset;
@@ -19471,9 +19507,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 heroZ - Math.cos(smoothCamYaw) * dist
               );
               if (caveCamBlend > 0.35) {
-                _targetCamPos.y = Math.min(
+                _targetCamPos.y = THREE.MathUtils.clamp(
                   _targetCamPos.y,
-                  caveCeilingLimitY - 0.65
+                  heroY + 0.55,
+                  caveCeilingLimitY - 0.72
                 );
               }
               if (heroInsideWalkInBuilding && insideBuildingCeilingY < 900) {
@@ -19485,19 +19522,19 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   sampleLevelHeight(activeLevel, _targetCamPos.x, _targetCamPos.z) + 0.95
                 );
               }
-              const lookAheadDist = THREE.MathUtils.lerp(4.4, 2.2, closeBlend);
+              const lookAheadDist = THREE.MathUtils.lerp(4.4, 2.4 + caveOpenFactor * 1.4, closeBlend);
               _lookTarget.set(
                 heroX + Math.sin(smoothCamYaw) * lookAheadDist,
-                heroY + 1.38,
+                heroY + 1.38 + cavernLookUpLift,
                 heroZ + Math.cos(smoothCamYaw) * lookAheadDist
               );
             } else if (camModeNow === 'heroFront') {
               const openDist = Math.max(8.2, Math.min(15.5, camDist));
-              const dist = THREE.MathUtils.lerp(openDist, 4.4, caveCamBlend);
+              const dist = THREE.MathUtils.lerp(openDist, 4.4 + caveOpenFactor * 2.8, caveCamBlend);
               const openCamH = 4.6 + (openDist - 9.2) * 0.28 + inp.lookPitchOffset;
               const camH = THREE.MathUtils.lerp(
                 openCamH,
-                2.1 + inp.lookPitchOffset * 0.25,
+                2.1 + caveOpenFactor * 0.75 + inp.lookPitchOffset * 0.45,
                 caveCamBlend
               );
               const desiredCamYaw = heroYaw + inp.lookYawOffset;
@@ -19513,9 +19550,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 heroZ + Math.cos(smoothCamYaw) * dist
               );
               if (caveCamBlend > 0.35) {
-                _targetCamPos.y = Math.min(
+                _targetCamPos.y = THREE.MathUtils.clamp(
                   _targetCamPos.y,
-                  caveCeilingLimitY - 0.65
+                  heroY + 0.55,
+                  caveCeilingLimitY - 0.72
                 );
               } else {
                 _targetCamPos.y = Math.max(
@@ -19528,39 +19566,146 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               }
               const lookAhead = THREE.MathUtils.lerp(
                 THREE.MathUtils.clamp(openDist * 0.24, 1.4, 3.6),
-                1.1,
+                1.2,
                 caveCamBlend
               );
               _lookTarget.set(
                 heroX + Math.sin(smoothCamYaw) * lookAhead,
-                heroY + THREE.MathUtils.lerp(0.95, 1.05, caveCamBlend),
+                heroY + THREE.MathUtils.lerp(0.95, 1.05, caveCamBlend) + cavernLookUpLift,
                 heroZ + Math.cos(smoothCamYaw) * lookAhead
               );
             } else {
-              const baseDist = THREE.MathUtils.lerp(camDist, 4.1, caveCamBlend);
+              const baseDist = THREE.MathUtils.lerp(camDist, 4.1 + caveOpenFactor * 3.0, caveCamBlend);
               const openHeight =
                 (isRpgIsoNow ? 18.0 : camModeNow === 'isometric' ? 11.5 : camModeNow === 'cozy' ? 2.7 : 3.8) +
                 inp.lookPitchOffset;
-              const camHeight = THREE.MathUtils.lerp(openHeight, 2.05, caveCamBlend);
+              const camHeight = THREE.MathUtils.lerp(openHeight, 2.05 + caveOpenFactor * 0.85, caveCamBlend);
               _targetCamPos.set(
                 heroX + Math.sin(inp.cameraYaw) * baseDist + shakeX,
                 heroY + camHeight + shakeY,
                 heroZ + Math.cos(inp.cameraYaw) * baseDist
               );
               if (caveCamBlend > 0.35) {
-                _targetCamPos.y = Math.min(
+                _targetCamPos.y = THREE.MathUtils.clamp(
                   _targetCamPos.y,
-                  caveCeilingLimitY - 0.65
+                  heroY + 0.55,
+                  caveCeilingLimitY - 0.72
                 );
               }
               if (heroInsideWalkInBuilding && insideBuildingCeilingY < 900) {
                 _targetCamPos.y = Math.min(_targetCamPos.y, insideBuildingCeilingY - 0.52);
               }
-              _lookTarget.set(heroX, heroY + 1.15, heroZ);
+              _lookTarget.set(heroX, heroY + 1.15 + cavernLookUpLift, heroZ);
             }
 
             if (!activeCutaway) {
               applyUniversalCameraAutoZoom();
+            }
+
+            // Subterranean Spring-Arm Guard: keep third-person camera inside cave walls, out of pillars,
+            // and safely ABOVE descending staircases & cavern floors at every point along the sightline!
+            if ((heroInCave || caveCamBlend > 0.25) && camModeNow !== 'sideScroll' && env === 'openWorld') {
+              const anchorX = heroX;
+              const anchorY = heroY + 1.38;
+              const anchorZ = heroZ;
+              const fullDx = _targetCamPos.x - anchorX;
+              const fullDz = _targetCamPos.z - anchorZ;
+              const fullHorizDist = Math.hypot(fullDx, fullDz);
+
+              const isOpenMouthExterior = (wx: number, wz: number) =>
+                isNearMountainCaveEntrance(wx, wz) && toMountainCaveLocal(wx, wz).lz > 0.25;
+
+              let safeT = 1.0;
+              if (fullHorizDist > 0.25) {
+                const steps = 10;
+                for (let si = 1; si <= steps; si++) {
+                  const tStep = si / steps;
+                  const sx = anchorX + fullDx * tStep;
+                  const sz = anchorZ + fullDz * tStep;
+                  const sc = sampleCaveBoundsAt(activeLevel.terrain, sx, sz, heroY + 2.8);
+                  if (!sc.inside && !isOpenMouthExterior(sx, sz)) {
+                    safeT = Math.max(0.22, (si - 1) / steps);
+                    break;
+                  }
+                }
+              }
+
+              // Refine distance if steep stairs behind hero have a low ceiling at full trail distance
+              for (let shrink = 0; shrink < 3; shrink++) {
+                const cx = anchorX + fullDx * safeT;
+                const cz = anchorZ + fullDz * safeT;
+                const camCave = sampleCaveBoundsAt(activeLevel.terrain, cx, cz, heroY + 2.8);
+                if (camCave.inside && camCave.floorY + 1.02 > camCave.ceilingY - 0.62) {
+                  safeT = Math.max(0.22, safeT * 0.72);
+                } else {
+                  break;
+                }
+              }
+
+              _targetCamPos.x = anchorX + fullDx * safeT;
+              _targetCamPos.z = anchorZ + fullDz * safeT;
+
+              // Nudge camera clear of main subterranean columns / shrine spire
+              if (heroCaveBounds.isMainMountainCave) {
+                const loc = toMountainCaveLocal(_targetCamPos.x, _targetCamPos.z);
+                const pillars: Array<[number, number, number]> = [
+                  [-6.2, -31.0, 1.55],
+                  [6.2, -31.0, 1.55],
+                  [-9.2, -66.5, 1.85],
+                  [9.2, -66.5, 1.85],
+                  [-9.2, -79.5, 1.85],
+                  [9.2, -79.5, 1.85],
+                  [25.2, -72.5, 1.35],
+                ];
+                const cosY = Math.cos(MountainCave.yaw);
+                const sinY = Math.sin(MountainCave.yaw);
+                for (const [px, pz, pRad] of pillars) {
+                  const pdx = loc.lx - px;
+                  const pdz = loc.lz - pz;
+                  const d = Math.hypot(pdx, pdz);
+                  if (d < pRad) {
+                    const nx = d > 0.01 ? pdx / d : 0;
+                    const nz = d > 0.01 ? pdz / d : 1;
+                    const nlx = px + nx * (pRad + 0.12);
+                    const nlz = pz + nz * (pRad + 0.12);
+                    _targetCamPos.x = MountainCave.x + nlx * cosY + nlz * sinY;
+                    _targetCamPos.z = MountainCave.z - nlx * sinY + nlz * cosY;
+                  }
+                }
+              }
+
+              // Enforce staircase / floor / ceiling clearance at camera AND along hero-to-camera sightline
+              const endCave = sampleCaveBoundsAt(
+                activeLevel.terrain,
+                _targetCamPos.x,
+                _targetCamPos.z,
+                heroY + 2.8
+              );
+              let minCamY = endCave.inside
+                ? endCave.floorY + 1.08
+                : sampleLevelHeight(activeLevel, _targetCamPos.x, _targetCamPos.z) + 1.05;
+              let maxCamY = endCave.inside
+                ? endCave.ceilingY - 0.62
+                : caveCeilingLimitY - 0.65;
+
+              for (let mi = 1; mi <= 4; mi++) {
+                const u = mi / 4;
+                const mx = THREE.MathUtils.lerp(anchorX, _targetCamPos.x, u);
+                const mz = THREE.MathUtils.lerp(anchorZ, _targetCamPos.z, u);
+                const mc = sampleCaveBoundsAt(activeLevel.terrain, mx, mz, heroY + 2.8);
+                if (mc.inside) {
+                  const reqFloorCamY = anchorY + (mc.floorY + 0.55 - anchorY) / u;
+                  const maxCeilCamY = anchorY + (mc.ceilingY - 0.45 - anchorY) / u;
+                  if (reqFloorCamY > minCamY) minCamY = reqFloorCamY;
+                  if (maxCeilCamY < maxCamY) maxCamY = maxCeilCamY;
+                }
+              }
+
+              if (minCamY <= maxCamY) {
+                _targetCamPos.y = THREE.MathUtils.clamp(_targetCamPos.y, minCamY, maxCamY);
+              } else {
+                _targetCamPos.y = Math.max(minCamY, (minCamY + maxCamY) * 0.5);
+              }
             }
 
             // Keep close/chase camera smoothly inside player-built cottage walls beneath intact roofs
@@ -19633,8 +19778,39 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               _cutBaseCamLook.copy(_lookTarget);
             } else {
               const camLerpRate =
-                grappleCamBlend > 0.08 ? 0.38 : insideBuildingBounds ? 0.28 : 0.2;
+                grappleCamBlend > 0.08
+                  ? 0.38
+                  : heroInCave
+                  ? 0.36
+                  : insideBuildingBounds
+                  ? 0.28
+                  : 0.2;
               camera.position.lerp(_targetCamPos, camLerpRate);
+              if (env === 'openWorld' && (heroInCave || caveCamBlend > 0.35)) {
+                const postCave = sampleCaveBoundsAt(
+                  activeLevel.terrain,
+                  camera.position.x,
+                  camera.position.z,
+                  heroY + 2.8
+                );
+                if (postCave.inside) {
+                  camera.position.y = THREE.MathUtils.clamp(
+                    camera.position.y,
+                    postCave.floorY + 0.82,
+                    postCave.ceilingY - 0.45
+                  );
+                }
+              } else if (env === 'openWorld' && !heroInsideWalkInBuilding) {
+                const postGround = sampleLevelHeight(
+                  activeLevel,
+                  camera.position.x,
+                  camera.position.z,
+                  camera.position.y
+                );
+                if (camera.position.y < postGround + 0.55) {
+                  camera.position.y = postGround + 0.55;
+                }
+              }
               camera.lookAt(_lookTarget);
               _cutCurrLook.copy(_lookTarget);
               camera.updateMatrixWorld();

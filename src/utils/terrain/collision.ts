@@ -13,6 +13,7 @@ import {
   toMountainCaveLocal,
   fromMountainCaveLocal,
   MOUNTAIN_CAVE_ROOMS,
+  sampleMountainCaveLocalSurface,
   isLocalInsideMountainCave,
   terrainHasMainMountainCave,
   IslandTerrain,
@@ -152,6 +153,16 @@ export interface GrassExclusionRect {
 
 export function getLevelGrassExclusionRects(level: GameLevel): GrassExclusionRect[] {
   const rects: GrassExclusionRect[] = [];
+  if (terrainHasMainMountainCave(level.terrain)) {
+    const [mcx, mcz] = fromMountainCaveLocal(0, -1.65);
+    rects.push({
+      x: mcx,
+      z: mcz,
+      hw: 3.1,
+      hd: 2.8,
+      yaw: MountainCave.yaw,
+    });
+  }
   if (!level.entities || level.entities.length === 0) return rects;
   for (const ent of level.entities) {
     if (ent.kind !== 'prop') continue;
@@ -282,29 +293,49 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
   // 2. Carved Cave Grottos & Main MountainCave exterior rock walls
   if (env === 'openWorld' && level.terrain?.caves) {
     for (const cave of level.terrain.caves) {
-      // Main MountainCave exterior buttresses & perimeter rock walls (blocking outside walk-throughs below roof height)
+      // Main MountainCave entrance buttresses & deep subterranean chamber columns/altar plinth (height-aware!)
       if (Math.hypot(cave.x - MountainCave.x, cave.z - MountainCave.z) < 6) {
         const yaw = MountainCave.yaw;
-        const ceilMaxY = MountainCave.floorY + MountainCave.ceilingHeight + 0.5;
-        const baseMinY = MountainCave.subFloorY - 1.0;
-        const addCaveWall = (lx: number, lz: number, hw: number, hd: number) => {
+        const addCaveWall = (
+          lx: number,
+          lz: number,
+          hw: number,
+          hd: number,
+          minY: number,
+          maxY: number
+        ) => {
           const [wx, wz] = fromMountainCaveLocal(lx, lz);
-          addObbCollider(cells, wx, wz, yaw, hw, hd, undefined, baseMinY, ceilMaxY);
+          addObbCollider(cells, wx, wz, yaw, hw, hd, undefined, minY, maxY);
         };
-        // Mouth flanking buttresses (mouthBlocks at ±4.3, ±7.4) leaving central entrance |lx| < 2.65 open
-        addCaveWall(-6.3, -0.4, 3.6, 1.5);
-        addCaveWall(6.3, -0.4, 3.6, 1.5);
-        // Entry corridor exterior shoulders (z: -9.0..-2.0)
-        addCaveWall(-5.2, -5.2, 2.3, 3.8);
-        addCaveWall(5.2, -5.2, 2.3, 3.8);
-        // Outer perimeter walls enclosing Central, West/East Grottoes, Stairwell & Subterranean Halls
-        addCaveWall(-13.6, -14.2, 1.4, 6.2);
-        addCaveWall(13.6, -14.2, 1.4, 6.2);
-        addCaveWall(-5.8, -22.2, 2.1, 3.2);
-        addCaveWall(5.8, -22.2, 2.1, 3.2);
-        addCaveWall(-13.8, -30.8, 1.4, 5.8);
-        addCaveWall(13.8, -30.8, 1.4, 5.8);
-        addCaveWall(0, -37.6, 13.8, 1.3);
+        const addCavePillar = (
+          lx: number,
+          lz: number,
+          rad: number,
+          minY: number,
+          maxY: number
+        ) => {
+          const [wx, wz] = fromMountainCaveLocal(lx, lz);
+          addCircleCollider(cells, wx, wz, rad, { minY, maxY });
+        };
+
+        // Mouth flanking chiseled stone buttresses (blocking hillside walk-throughs outside mouth |lx| > 3.15)
+        addCaveWall(-6.8, -0.8, 3.6, 2.2, -1.5, 9.5);
+        addCaveWall(6.8, -0.8, 3.6, 2.2, -1.5, 9.5);
+        // Echo Crossroads twin sculpted pillars
+        addCavePillar(-6.2, -31.0, 1.25, -7.2, 4.5);
+        addCavePillar(6.2, -31.0, 1.25, -7.2, 4.5);
+        // Grand Stairwell flanking carved balustrades
+        addCaveWall(-4.55, -49.0, 0.55, 9.6, -18.0, -3.5);
+        addCaveWall(4.55, -49.0, 0.55, 9.6, -18.0, -3.5);
+        // Abyssal Cathedral four colossal stone columns
+        addCavePillar(-9.2, -66.5, 1.55, -18.2, -3.8);
+        addCavePillar(9.2, -66.5, 1.55, -18.2, -3.8);
+        addCavePillar(-9.2, -79.5, 1.55, -18.2, -3.8);
+        addCavePillar(9.2, -79.5, 1.55, -18.2, -3.8);
+        // Forgotten Beast Tomb raised ancient beast altar slab
+        addCaveWall(-24.2, -72.5, 3.1, 2.1, -18.0, -14.8);
+        // Sunken Mirror Lake central crystal shrine spire
+        addCavePillar(25.2, -72.5, 1.05, -18.6, -12.0);
         continue;
       }
 
@@ -1125,30 +1156,34 @@ export function resolveHorizontalCollision(
       }
     }
 
-    // Multi-room MountainCave interior & entrance pillar collision (with >=2.20m doorway overlaps & height awareness)
+    // Multi-branching subterranean MountainCave interior & entrance pillar collision (height-aware so surface overhead stays free)
     if (terrainHasMainMountainCave(level.terrain)) {
-      const caveCeilLimit = MountainCave.floorY + MountainCave.ceilingHeight + 0.5;
-      if (context?.actorY === undefined || context.actorY <= caveCeilLimit) {
-        const local = toMountainCaveLocal(nx, nz);
-        let { lx, lz } = local;
-        if (lz <= 2.4 && lz >= -MountainCave.depth - 2.0 && Math.abs(lx) <= 13.8) {
-          if (lz > -1.35 && lz < 1.55) {
-            // Entrance arch flanking stone pillars
-            const minOpenX = Math.max(0.5, MountainCave.mouthHalfWidth - radius * 0.55);
-            const outerPillarX = 9.9;
+      const local = toMountainCaveLocal(nx, nz);
+      let { lx, lz } = local;
+      if (lz <= 2.6 && lz >= -MountainCave.depth - 2.0 && Math.abs(lx) <= MountainCave.chamberHalfWidth + 2.0) {
+        const localSurf = sampleMountainCaveLocalSurface(lx, lz, 0.85);
+        const underCavernRoof =
+          context?.actorY === undefined
+            ? lz >= -3.6 && Math.abs(lx) <= 4.2
+            : context.actorY <= localSurf.ceilingY + 0.35;
+        if (underCavernRoof) {
+          if (lz > -1.8 && lz < 1.65) {
+            // Entrance arch flanking chiseled stone jambs
+            const minOpenX = Math.max(0.6, MountainCave.mouthHalfWidth - radius * 0.55);
+            const outerPillarX = 10.4;
             if (Math.abs(lx) > minOpenX && Math.abs(lx) < outerPillarX) {
-              if (Math.abs(lx) < 4.6) {
+              if (Math.abs(lx) < 5.0) {
                 lx = Math.sign(lx || 1) * minOpenX;
               } else if (lz > 0.6) {
-                lz = 1.55;
+                lz = 1.65;
               } else {
                 lx = Math.sign(lx || 1) * outerPillarX;
               }
             }
-          } else if (lz <= -1.35) {
-            const nearWalkableInterior = isLocalInsideMountainCave(lx, lz, 0.35);
+          } else if (lz <= -1.8) {
+            const nearWalkableInterior = isLocalInsideMountainCave(lx, lz, 0.95);
             if (nearWalkableInterior && !isLocalInsideMountainCave(lx, lz, -radius)) {
-              // Project cleanly onto the nearest shrunk walkable room (2.20m+ doorway overlaps prevent dead-zones)
+              // Project cleanly onto the nearest shrunk walkable chamber (3.0m+ overlaps guarantee wide doorways)
               let bestX = lx;
               let bestZ = lz;
               let bestD2 = Infinity;
@@ -1163,7 +1198,7 @@ export function resolveHorizontalCollision(
                   bestZ = cz;
                 }
               }
-              if (bestD2 < 9.5) {
+              if (bestD2 < 16.0) {
                 lx = bestX;
                 lz = bestZ;
               }

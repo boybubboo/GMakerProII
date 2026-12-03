@@ -380,8 +380,17 @@ function buildFloatingIslandProject(name: string): GameProject {
   const ruinGuard = IslandTerrain.worldToBoard(-46, 14);
   const cliffGuard = IslandTerrain.worldToBoard(72, -36);
   const coveChest = IslandTerrain.worldToBoard(46, 52);
+  const tombChest = IslandTerrain.worldToBoard(...fromMountainCaveLocal(-19.5, -75.5));
+  const mirrorRelic = IslandTerrain.worldToBoard(...fromMountainCaveLocal(25.2, -69.5));
+  const caveSign = IslandTerrain.worldToBoard(...fromMountainCaveLocal(-3.6, 5.2));
   const liftStart = IslandTerrain.worldToBoard(92, -52);
   const liftEnd = IslandTerrain.worldToBoard(106, -68);
+
+  skyIsland.objectives.push({
+    id: uid(),
+    text: "Optional: Descend into Shadowrock Cavern's underground Abyssal Vault & Beast Tomb",
+    isOptional: true,
+  });
 
   skyIsland.entities = [
     createEntity('npc', 'Skipper the Islander', 0.16, 0.77, {
@@ -391,18 +400,35 @@ function buildFloatingIslandProject(name: string): GameProject {
         makeCard(
           'playerTalks',
           ['say', 'playAnimation'],
-          'Head through the timber archway into Riverhaven Village, or explore the Sky Shrine and Cove Lagoon!'
+          'Head through the timber archway into Riverhaven Village, or descend beneath Mount Shadowrock into the Abyssal Vault!'
         ),
       ],
     }),
     createEntity('prop', 'Lantern Signpost', 0.21, 0.74, {
       propPreset: 'signpost',
       dialogue:
-        'Ahead NE: Riverhaven Village, Market Square & Covered Bridge · North: Orchard, Pastures & Sky Shrine · East: Tidal Lagoon',
+        'Ahead NE: Riverhaven Village, Market Square & Covered Bridge · North: Shadowrock Cavern & Sky Shrine · East: Tidal Lagoon',
+    }),
+    createEntity('prop', 'Cavern Trail Signpost', caveSign.x, caveSign.y, {
+      propPreset: 'signpost',
+      dialogue:
+        'Shadowrock Cavern: Walk the torchlit descent to Echo Crossroads, the Root Waterfall Grotto, and 18m underground to the Abyssal Vault!',
     }),
     createEntity('treasure', 'Shrine Chest', shrineCenter.x, shrineCenter.y, {
       mechTemplate: 'treasureChest',
       cards: [makeCard('playerTouches', ['giveTreasure', 'playSound', 'destroySelf'], '5 coins')],
+    }),
+    createEntity('treasure', 'Abyssal Tomb Relic Chest', tombChest.x, tombChest.y, {
+      mechTemplate: 'treasureChest',
+      spawnInCave: true,
+      cards: [makeCard('playerTouches', ['giveTreasure', 'playSound', 'destroySelf'], '10 coins')],
+    }),
+    createEntity('treasure', 'Mirror Lake Shrine Crown', mirrorRelic.x, mirrorRelic.y, {
+      pickupable: true,
+      pickupItemId: 'golden_crown',
+      pickupQty: 1,
+      spawnInCave: true,
+      cards: [makeCard('playerTouches', ['giveTreasure', 'playSound', 'destroySelf'], '8 coins')],
     }),
     createEntity('baddie', 'Corvus the Shrine Raider', shrineGuard.x, shrineGuard.y, {
       health: 4,
@@ -546,10 +572,11 @@ function buildBuddiesProject(name: string): GameProject {
       notes: 'Activate High Sight (Q) near the ridge totem to survey the forest from above.',
     }),
 
-    // Buddy 1: Digby the Mole Rat deep inside the enterable Mountain Cave!
+    // Buddy 1: Digby the Mole Rat inside the torchlit Mountain Cave!
     createEntity('npc', 'Digby the Mole Rat', BuddiesLandmarks.caveInteriorBoard.x, BuddiesLandmarks.caveInteriorBoard.y, {
       creatureType: 'Mole Rat',
       isBuddy: true,
+      spawnInCave: true,
       misfitAbility: 'moleSonar',
       buddyAreaLabel: 'Mountain Cave',
       speed: 5.2,
@@ -557,12 +584,13 @@ function buildBuddiesProject(name: string): GameProject {
         "Whoa, you braved the mountain cavern! My eyes are squinty, yet my ears hear everything — press X to pick Ear Sonar and Q to ping buried secrets!",
       cards: [makeCard('playerTalks', ['say', 'playSound'], "Lead the way out of the cave, Pepper! My ears are yours!")],
     }),
-    createEntity('light', 'Cave Torch West', caveTorchBoard.x, caveTorchBoard.y),
-    createEntity('light', 'Cave Torch East', caveLamp2.x, caveLamp2.y),
+    createEntity('light', 'Cave Torch West', caveTorchBoard.x, caveTorchBoard.y, { spawnInCave: true }),
+    createEntity('light', 'Cave Torch East', caveLamp2.x, caveLamp2.y, { spawnInCave: true }),
     createEntity('pickup', 'Glowing Cave Moss', caveMossBoard.x, caveMossBoard.y, {
       pickupable: true,
       pickupItemId: 'cave_moss',
       pickupQty: 2,
+      spawnInCave: true,
     }),
 
     // Buddy 2: Prickles the Porcupine at Southern Forest Home Clearing
@@ -954,10 +982,10 @@ function buildRpgProject(name: string): GameProject {
     return createEntity(kind, label, pt.x, pt.y, extra);
   };
 
-  const [caveHubX, caveHubZ] = fromMountainCaveLocal(0, -13.0);
-  const [caveWestX, caveWestZ] = fromMountainCaveLocal(-8.5, -14.2);
-  const [caveBossX, caveBossZ] = fromMountainCaveLocal(0, -27.5);
-  const [caveGuardX, caveGuardZ] = fromMountainCaveLocal(1.4, -3.5);
+  const [caveHubX, caveHubZ] = fromMountainCaveLocal(0, -31.0);
+  const [caveWestX, caveWestZ] = fromMountainCaveLocal(-18.5, -31.0);
+  const [caveBossX, caveBossZ] = fromMountainCaveLocal(0, -73.0);
+  const [caveGuardX, caveGuardZ] = fromMountainCaveLocal(1.2, -7.5);
 
   rpgLevel.startPoint = at(0, 34);
   rpgLevel.portalPoint = at(0, -39);
@@ -1213,13 +1241,14 @@ function buildRpgProject(name: string): GameProject {
       notes: 'RPG Boss: ogre',
     }),
 
-    // Encounters & Treasure INSIDE the 5-room walkable MountainCave ("The Cursed Caves")
+    // Encounters & Treasure INSIDE the multi-level subterranean MountainCave ("The Cursed Caves")
     place('baddie', 'Cave Tunnel Sentry', caveGuardX, caveGuardZ, {
       brain: 'patrol',
       health: 20,
       speed: 2.3,
       damage: 1,
       styleTint: '#6366F1',
+      spawnInCave: true,
     }),
     place('baddie', 'Crystal Cavern Stalker', caveHubX, caveHubZ, {
       brain: 'Chaser',
@@ -1227,6 +1256,7 @@ function buildRpgProject(name: string): GameProject {
       speed: 2.6,
       damage: 1,
       styleTint: '#0EA5E9',
+      spawnInCave: true,
     }),
     place('baddie', 'Deep Sanctum Cave Troll', caveBossX, caveBossZ, {
       brain: 'Chaser',
@@ -1237,6 +1267,7 @@ function buildRpgProject(name: string): GameProject {
       isBoss: true,
       styleTint: '#4338CA',
       notes: 'RPG Boss: ogre',
+      spawnInCave: true,
     }),
     place('treasure', 'Crystal Grotto Vault Chest', caveWestX, caveWestZ, {
       loot: 'Coins',
@@ -1244,6 +1275,7 @@ function buildRpgProject(name: string): GameProject {
       pickupItemId: 'health_potion',
       pickupQty: 3,
       notes: 'RPG Cave Crystal Grotto Treasure',
+      spawnInCave: true,
     }),
 
     // Dual Treasure at North Temple

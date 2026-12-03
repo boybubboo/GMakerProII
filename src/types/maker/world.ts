@@ -99,6 +99,7 @@ export interface LevelEntity {
   pickupable?: boolean;
   pickupItemId?: string;
   pickupQty?: number;
+  spawnInCave?: boolean;
   puzzleType: string;
   dialogue: string;
   texture?: string;

@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import type { TerrainData, TerrainQualityTier, WorldMapData } from '../types/maker';
 import { getWorldMapRadius, sampleWorldMapInto, WORLD_TERRAIN_YELLOW, type WorldMapSample } from '../utils/worldMap';
 import {
+  getCavePortalCutouts,
   getTerrainRadius,
   getTerrainShoreRadius,
   IslandTerrain,
   sampleTerrainHeight,
   sampleTerrainWeathering,
+  type CavePortalCutout,
 } from '../utils/terrain';
 import { disposeObjectBVH, initBvhAcceleration } from './bvhAcceleration';
 
@@ -147,6 +149,7 @@ interface TerrainChunkNode {
   centerY: number;
   centerZ: number;
   currentLod: 0 | 1 | 2;
+  customRanges: [LodRange, LodRange, LodRange] | null;
   mesh: THREE.Mesh;
   geometry: THREE.BufferGeometry;
   positions: Float32Array;
@@ -157,6 +160,129 @@ interface TerrainChunkNode {
   w2: Float32Array;
   weather0: Float32Array;
   weather1: Float32Array;
+}
+
+function isPointInPortalCutout(x: number, z: number, cutouts: CavePortalCutout[]): boolean {
+  for (let i = 0; i < cutouts.length; i++) {
+    const c = cutouts[i];
+    const dx = x - c.cx;
+    const dz = z - c.cz;
+    if (Math.abs(dx) > c.radius + 1.5 || Math.abs(dz) > c.radius + 1.5) continue;
+    if (c.kind === 'circle') {
+      if (dx * dx + dz * dz <= c.radius * c.radius) return true;
+    } else {
+      const lx = dx * c.cos - dz * c.sin;
+      const lz = dx * c.sin + dz * c.cos;
+      if (Math.abs(lx) <= c.halfW && Math.abs(lz) <= c.halfD) return true;
+    }
+  }
+  return false;
+}
+
+function buildFilteredChunkIndexBundle(
+  positions: Float32Array,
+  cutouts: CavePortalCutout[]
+): { indexAttr: THREE.BufferAttribute; ranges: [LodRange, LodRange, LodRange] } {
+  const indices: number[] = [];
+  const ranges: LodRange[] = [];
+
+  const skirtTopStart = SURFACE_VERT_COUNT;
+  const skirtBottomStart = SURFACE_VERT_COUNT + SKIRT_EDGE_LEN;
+  const skirtLeftStart = SURFACE_VERT_COUNT + SKIRT_EDGE_LEN * 2;
+  const skirtRightStart = SURFACE_VERT_COUNT + SKIRT_EDGE_LEN * 3;
+
+  const isTriInPortalCutout = (i0: number, i1: number, i2: number): boolean => {
+    const x0 = positions[i0 * 3];
+    const z0 = positions[i0 * 3 + 2];
+    const x1 = positions[i1 * 3];
+    const z1 = positions[i1 * 3 + 2];
+    const x2 = positions[i2 * 3];
+    const z2 = positions[i2 * 3 + 2];
+    const cx = (x0 + x1 + x2) / 3;
+    const cz = (z0 + z1 + z2) / 3;
+    return (
+      isPointInPortalCutout(cx, cz, cutouts) ||
+      isPointInPortalCutout(x0, z0, cutouts) ||
+      isPointInPortalCutout(x1, z1, cutouts) ||
+      isPointInPortalCutout(x2, z2, cutouts)
+    );
+  };
+
+  const pushSurfaceTriIfVisible = (i0: number, i1: number, i2: number) => {
+    if (!isTriInPortalCutout(i0, i1, i2)) {
+      indices.push(i0, i1, i2);
+    }
+  };
+
+  const isSkirtEdgeInCutout = (t0: number, t1: number): boolean =>
+    isPointInPortalCutout(positions[t0 * 3], positions[t0 * 3 + 2], cutouts) ||
+    isPointInPortalCutout(positions[t1 * 3], positions[t1 * 3 + 2], cutouts);
+
+  const strides = [1, 2, 4] as const;
+  for (let lod = 0; lod < strides.length; lod++) {
+    const s = strides[lod];
+    const start = indices.length;
+
+    for (let r = 0; r < TERRAIN_CHUNK_CELLS; r += s) {
+      const rNext = r + s;
+      const rowA = r * CHUNK_STRIDE;
+      const rowB = rNext * CHUNK_STRIDE;
+      for (let c = 0; c < TERRAIN_CHUNK_CELLS; c += s) {
+        const a = rowA + c;
+        const b = a + s;
+        const p = rowB + c;
+        const d = p + s;
+        if (((r / s + c / s) & 1) === 0) {
+          pushSurfaceTriIfVisible(a, p, b);
+          pushSurfaceTriIfVisible(b, p, d);
+        } else {
+          pushSurfaceTriIfVisible(a, p, d);
+          pushSurfaceTriIfVisible(a, d, b);
+        }
+      }
+    }
+
+    for (let c = 0; c < TERRAIN_CHUNK_CELLS; c += s) {
+      const t0 = c;
+      const t1 = c + s;
+      if (isSkirtEdgeInCutout(t0, t1)) continue;
+      const s0 = skirtTopStart + c;
+      const s1 = skirtTopStart + c + s;
+      indices.push(t0, t1, s0, t1, s1, s0);
+    }
+    const botRowOffset = TERRAIN_CHUNK_CELLS * CHUNK_STRIDE;
+    for (let c = 0; c < TERRAIN_CHUNK_CELLS; c += s) {
+      const t0 = botRowOffset + c;
+      const t1 = botRowOffset + c + s;
+      if (isSkirtEdgeInCutout(t0, t1)) continue;
+      const s0 = skirtBottomStart + c;
+      const s1 = skirtBottomStart + c + s;
+      indices.push(t0, s0, t1, t1, s0, s1);
+    }
+    for (let r = 0; r < TERRAIN_CHUNK_CELLS; r += s) {
+      const t0 = r * CHUNK_STRIDE;
+      const t1 = (r + s) * CHUNK_STRIDE;
+      if (isSkirtEdgeInCutout(t0, t1)) continue;
+      const s0 = skirtLeftStart + r;
+      const s1 = skirtLeftStart + r + s;
+      indices.push(t0, s0, t1, t1, s0, s1);
+    }
+    for (let r = 0; r < TERRAIN_CHUNK_CELLS; r += s) {
+      const t0 = r * CHUNK_STRIDE + TERRAIN_CHUNK_CELLS;
+      const t1 = (r + s) * CHUNK_STRIDE + TERRAIN_CHUNK_CELLS;
+      if (isSkirtEdgeInCutout(t0, t1)) continue;
+      const s0 = skirtRightStart + r;
+      const s1 = skirtRightStart + r + s;
+      indices.push(t0, t1, s0, t1, s1, s0);
+    }
+
+    ranges.push({ start, count: indices.length - start });
+  }
+
+  return {
+    indexAttr: new THREE.BufferAttribute(new Uint16Array(indices), 1),
+    ranges: [ranges[0], ranges[1], ranges[2]],
+  };
 }
 
 const _chunkOceanCol = new THREE.Color('#1B6B93');
@@ -256,6 +382,7 @@ export class ChunkedTerrainSystem {
           centerY: 1.0,
           centerZ,
           currentLod: 0,
+          customRanges: null,
           mesh,
           geometry,
           positions,
@@ -349,7 +476,7 @@ export class ChunkedTerrainSystem {
 
       if (nextLod !== ch.currentLod) {
         ch.currentLod = nextLod;
-        const r = this.sharedIndices.ranges[nextLod];
+        const r = (ch.customRanges ?? this.sharedIndices.ranges)[nextLod];
         ch.geometry.setDrawRange(r.start, r.count);
       }
     }
@@ -629,6 +756,28 @@ export class ChunkedTerrainSystem {
       copySkirtVertex(i * CHUNK_STRIDE + TERRAIN_CHUNK_CELLS, skirtRightStart + i);
     }
 
+    // Punch clean cave entrance portals on chunks overlapping open cave mouths while sharing indices everywhere else
+    const cutouts = !isWorldMap ? getCavePortalCutouts(terrain) : [];
+    const chunkCutouts = cutouts.filter(
+      (c) =>
+        c.cx + c.radius + 2.0 >= chunk.minX &&
+        c.cx - c.radius - 2.0 <= chunk.maxX &&
+        c.cz + c.radius + 2.0 >= chunk.minZ &&
+        c.cz - c.radius - 2.0 <= chunk.maxZ
+    );
+    if (chunkCutouts.length > 0) {
+      const bundle = buildFilteredChunkIndexBundle(positions, chunkCutouts);
+      chunk.customRanges = bundle.ranges;
+      chunk.geometry.setIndex(bundle.indexAttr);
+      const rActive = bundle.ranges[chunk.currentLod];
+      chunk.geometry.setDrawRange(rActive.start, rActive.count);
+    } else if (chunk.customRanges !== null) {
+      chunk.customRanges = null;
+      chunk.geometry.setIndex(new THREE.BufferAttribute(this.sharedIndices.indexAttr.array as Uint16Array, 1));
+      const rActive = this.sharedIndices.ranges[chunk.currentLod];
+      chunk.geometry.setDrawRange(rActive.start, rActive.count);
+    }
+
     chunk.centerY = (minY + maxY) * 0.5;
     // Only steep cliff/mountain chunks (>12m vertical relief) cast shadows onto lower valleys;
     // gentle hills self-shadow needlessly and inflate CSM shadow-pass triangle counts.
@@ -656,7 +805,7 @@ export class ChunkedTerrainSystem {
     }
     if (typeof bvhGeo.computeBoundsTree === 'function') {
       try {
-        const lod0 = this.sharedIndices.ranges[0];
+        const lod0 = (chunk.customRanges ?? this.sharedIndices.ranges)[0];
         bvhGeo.computeBoundsTree({
           range: { start: lod0.start, count: lod0.count },
           maxLeafSize: 16,

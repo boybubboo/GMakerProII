@@ -1751,13 +1751,13 @@ export const WorldDomainInspector: React.FC<WorldDomainInspectorProps> = ({
                         <span className="tabular-nums text-[#38BDF8] font-bold">
                           {curFloorY.toFixed(1)}m{' '}
                           <span className="text-[10px] text-slate-400 font-normal">
-                            (Roof {mountainPeakH.toFixed(1)}m)
+                            ({curFloorY < 0 ? 'Underground · ' : ''}Roof {mountainPeakH.toFixed(1)}m)
                           </span>
                         </span>
                       </div>
                       <input
                         type="range"
-                        min={-0.2}
+                        min={-18.0}
                         max={16.0}
                         step={0.1}
                         value={curFloorY}

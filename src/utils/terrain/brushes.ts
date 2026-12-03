@@ -816,15 +816,15 @@ export function commitCaveSplineStroke(
   const step = (2 * worldRadius) / size;
   const strength = Math.max(0.2, Math.min(1.5, stroke.strength ?? 1.0));
   const clampedFloorY = Number(
-    Math.max(IslandTerrain.waterLevel + 0.5, Math.min(14.0, stroke.floorY)).toFixed(2)
+    Math.max(-18.0, Math.min(14.0, stroke.floorY)).toFixed(2)
   );
 
-  // Grade open portal mouths only where the tunnel starts/ends near exterior terrain (never flattening tall peaks above deep tunnels)
+  // Grade open portal mouths only where the tunnel starts/ends near exterior terrain above water level
   const portalIndices = pts.length > 1 ? [0, pts.length - 1] : [0];
   for (const pIdx of portalIndices) {
     const pt = pts[pIdx];
     const surfH = sampleTerrainHeight(terrain, pt.x, pt.z);
-    if (surfH <= clampedFloorY + pt.height * 1.1) {
+    if (clampedFloorY >= IslandTerrain.waterLevel + 0.35 && surfH <= clampedFloorY + pt.height * 1.1) {
       const portalR = Math.max(3.4, pt.radius * 1.35);
       const minCol = Math.max(0, Math.floor(((pt.x - portalR + worldRadius) / (2 * worldRadius)) * size));
       const maxCol = Math.min(size, Math.ceil(((pt.x + portalR + worldRadius) / (2 * worldRadius)) * size));

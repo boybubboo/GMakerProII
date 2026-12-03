@@ -30,6 +30,7 @@ import { registerDirectorViewportBridge } from '../../utils/directorBridge';
 import {
   IslandTerrain,
   createInitialTerrain,
+  ensureUpgradedTerrain,
   getEnvironmentType,
   getTerrainRadius,
   levelBoardToWorld,
@@ -2751,7 +2752,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         if (!isSoftwareGl) {
           const initLevel = propsRef.current.level;
           const initPointLights = initLevel.entities.filter((e) => e.kind === 'light').length;
-          if (!isIOSDevice() && (getEnvironmentType(initLevel) === 'dungeon' || initPointLights >= 6)) {
+          const hasCaveLights = (initLevel.terrain?.caves?.length ?? 0) > 0;
+          if (!isIOSDevice() && (getEnvironmentType(initLevel) === 'dungeon' || initPointLights >= 6 || hasCaveLights)) {
             renderer.lighting = new ClusteredLighting(128, 64, 16, 16);
           }
           if (initLevel.entities.some((e) => e.meshletEnabled)) {
@@ -3320,6 +3322,13 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       let didInPlaceUpdate = false;
       if (lastCavesSigRef.current !== cavesSig && refs.islandHandles.updateCavesInPlace) {
         refs.islandHandles.updateCavesInPlace(level);
+        if (lastTerrainRevRef.current === curTerrainRev && refs.islandHandles.chunkedTerrain) {
+          refs.islandHandles.chunkedTerrain.updateFromTerrain(
+            ensureUpgradedTerrain(liveTerrain),
+            undefined,
+            worldMapContext
+          );
+        }
         refs.islandHandles.setCaveXRayMode?.(
           propsRef.current.activeWorldDomain === 'caves' && winSculptFlags.__makerDisableCaveXRay !== true
         );

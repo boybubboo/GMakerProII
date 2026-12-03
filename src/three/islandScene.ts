@@ -253,9 +253,9 @@ export function buildIslandMesh(
   }
 
   if (!isFreeform) {
-    // Island cliff underbelly for classic circular island levels
+    // Island cliff underbelly for classic circular island levels (open-ended top so deep caverns down to -18m remain unobstructed)
     const shoreRadius = getTerrainShoreRadius(terrain);
-    const bellyGeo = new THREE.ConeGeometry(shoreRadius * 0.94, 48, 36);
+    const bellyGeo = new THREE.ConeGeometry(shoreRadius * 0.94, 54, 36, 1, true);
     const bellyMat = enableDiffuseRoughnessEon(
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(biome.detail).multiplyScalar(0.52),
@@ -265,7 +265,7 @@ export function buildIslandMesh(
     );
     const belly = new THREE.Mesh(bellyGeo, bellyMat);
     belly.rotation.x = Math.PI;
-    belly.position.y = -25.5;
+    belly.position.y = -28.5;
     islandGroup.add(belly);
   }
 
@@ -312,6 +312,8 @@ export function buildIslandMesh(
     metalness: 0.08,
     transparent: true,
     opacity: 0.94,
+    alphaTest: 0.01,
+    depthWrite: false,
   });
   void waterNormal;
 

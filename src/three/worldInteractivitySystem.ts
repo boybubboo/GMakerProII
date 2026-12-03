@@ -894,6 +894,7 @@ export class WorldInteractivitySystem {
       part.visible = false;
     }
     if (torch.light) {
+      torch.light.userData.grabbed = true;
       torch.light.intensity = 0;
     }
     this.spawnDebrisBurst(torch.x, torch.y + 0.4, torch.z, 'ember', 10, 3.6);

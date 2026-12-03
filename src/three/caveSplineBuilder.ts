@@ -546,14 +546,14 @@ export function buildCarvedCaveTunnelGeometry(
       let vy = f.y - 0.14 + Math.pow(vert, 0.84) * (f.height + 0.14);
       let vz = f.z + f.rz * (lat * f.radius * radScale);
 
-      // Deterministic 3D craggy rock relief along the tunnel walls & ceiling
+      // Deterministic BotW-inspired chiseled rock cleavage & strata along tunnel walls & ceiling
       const edgeFade = Math.min(1, vert * 5.0);
-      const crag =
-        (Math.sin(vx * 0.78 + vy * 1.05 + distAlong * 0.35) * 0.45 +
-          Math.cos(vz * 0.84 - vy * 1.28) * 0.35 +
-          Math.sin((vx - vz) * 1.75 + vy * 2.15) * 0.2) *
-        (0.28 + f.radius * 0.05) *
-        edgeFade;
+      const rawStrata =
+        Math.sin(vx * 0.72 + vy * 1.05 + distAlong * 0.34) * 0.5 +
+        Math.cos(vz * 0.8 - vy * 1.24) * 0.36 +
+        Math.sin((vx - vz) * 1.65 + vy * 2.1) * 0.22;
+      const chiseled = Math.sign(rawStrata) * Math.pow(Math.abs(rawStrata), 0.72);
+      const crag = chiseled * (0.32 + f.radius * 0.055) * edgeFade;
       vx += f.rx * lat * crag;
       vy += vert * crag * 0.72;
       vz += f.rz * lat * crag;
@@ -561,14 +561,14 @@ export function buildCarvedCaveTunnelGeometry(
       wPos.push(vx, vy, vz);
       wUv.push(distAlong * 0.2, v * 2.4);
 
-      // Natural subterranean AO & subtle mossy/damp rock variation
-      const floorAo = 0.56 + 0.44 * Math.pow(vert, 0.55);
-      const mossTint = vert > 0.12 && vert < 0.48 ? 0.05 : 0;
-      const rockVar = 0.92 + Math.sin(vx * 0.5 + vz * 0.5) * 0.08;
+      // Stylized slate-stone subterranean AO with damp moss shoulder & crevice contrast
+      const floorAo = 0.5 + 0.48 * Math.pow(vert, 0.52) + chiseled * 0.06;
+      const mossTint = vert > 0.12 && vert < 0.48 ? 0.06 : 0;
+      const rockVar = 0.92 + Math.sin(vx * 0.48 + vz * 0.48) * 0.08;
       wCol.push(
-        floorAo * rockVar * (1 - mossTint * 0.5),
-        floorAo * rockVar * (1 + mossTint),
-        floorAo * rockVar * (1 - mossTint * 0.3)
+        Math.max(0.25, Math.min(1, floorAo * rockVar * (0.94 - mossTint * 0.5))),
+        Math.max(0.25, Math.min(1, floorAo * rockVar * (0.94 + mossTint))),
+        Math.max(0.25, Math.min(1, floorAo * rockVar * (1.03 - mossTint * 0.3)))
       );
     }
 

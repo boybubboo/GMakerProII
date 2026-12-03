@@ -1165,7 +1165,7 @@ export function createStarterOpenWorldPickups(): LevelEntity[] {
   const riverBankPt = IslandTerrain.worldToBoard(RiverCrossing.x - 7.5, RiverCrossing.z + 9.5);
   const [caveMossX, caveMossZ] = fromMountainCaveLocal(-1.8, -4.6);
   const caveMossPt = IslandTerrain.worldToBoard(caveMossX, caveMossZ);
-  const [caveBoneX, caveBoneZ] = fromMountainCaveLocal(1.4, -7.2);
+  const [caveBoneX, caveBoneZ] = fromMountainCaveLocal(-19.5, -72.5);
   const caveBonePt = IslandTerrain.worldToBoard(caveBoneX, caveBoneZ);
 
   return [
@@ -1214,12 +1214,14 @@ export function createStarterOpenWorldPickups(): LevelEntity[] {
       pickupItemId: 'cave_moss',
       pickupQty: 2,
       loot: 'Glowing Cave Moss',
+      spawnInCave: true,
     }),
     createEntity('pickup', 'Beast Bone Trophy', caveBonePt.x, caveBonePt.y, {
       pickupable: true,
       pickupItemId: 'ancient_bone',
       pickupQty: 1,
       loot: 'Beast Bone Trophy',
+      spawnInCave: true,
     }),
     createEntity('pickup', "Ranger's Hunting Bow", 0.145, 0.748, {
       pickupable: true,

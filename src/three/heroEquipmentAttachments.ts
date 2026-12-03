@@ -712,11 +712,13 @@ function buildHeldItemsInAnchor(anchor: THREE.Group, heroScale: number): {
     includeSideLicks: false,
   });
   torchFlame.position.set(0, 0.16 * hs, 0.41 * hs);
-  const torchLight = new THREE.PointLight('#FF9E44', 5.2, 14, 1.6);
+  // Keep torchLight mounted on the always-visible hand anchor with initial intensity 0
+  // so WebGPU LightsNode never invalidates & recompiles scene shaders when equipping a torch.
+  const torchLight = new THREE.PointLight('#FF9E44', 0, 14, 1.6);
   torchLight.position.set(0, 0.28 * hs, 0.45 * hs);
   torch.userData.torchLight = torchLight;
-  torch.add(torchStick, torchFlame, torchLight);
-  anchor.add(torch);
+  torch.add(torchStick, torchFlame);
+  anchor.add(torch, torchLight);
 
   // 5. Generic Held Item
   const heldGeneric = new THREE.Mesh(
